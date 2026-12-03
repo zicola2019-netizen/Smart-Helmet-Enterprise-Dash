@@ -65,6 +65,7 @@ export default function Home() {
         </h1>
         <p className="text-gray-400 mt-2 text-sm md:text-base">Enterprise IoT Monitoring System</p>
       </header>
+      <div className="text-center mb-6"><a href="/safety3d" className="inline-block bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-2 px-6 rounded-xl">Open 3D Worker View</a></div>
 
       <div className="max-w-6xl mx-auto mb-8">
         {data.danger ? (
