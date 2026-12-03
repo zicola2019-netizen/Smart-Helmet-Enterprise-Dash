@@ -1,34 +1,59 @@
 "use client";
-// Example page: /safety3d. Replace the fake data with your real feed (fetch / SSE / websocket).
+// /safety3d : 3D worker connected to the same Firebase data as the main dashboard (helmet_data)
 import { useEffect, useMemo, useState } from "react";
+import { db } from "../firebase";
+import { ref, onValue } from "firebase/database";
 import SmartWorker3D, { Readings, SensorKey } from "@/components/SmartWorker3D";
 
 export default function Page() {
-  const [readings, setReadings] = useState<Readings>({});
+  const [d, setD] = useState<any>({});
   const [picked, setPicked] = useState<string>("");
 
   useEffect(() => {
-    // TODO: swap for your own data source, e.g. your existing /api/telemetry route
-    const id = setInterval(async () => {
-      try {
-        const r = await fetch("/api/telemetry", { cache: "no-store" });
-        if (r.ok) setReadings(await r.json());
-      } catch {}
-    }, 1000);
-    return () => clearInterval(id);
+    const unsub = onValue(ref(db, "helmet_data"), (snap) => {
+      const val = snap.val();
+      if (val) setD(val);
+    });
+    return () => unsub();
   }, []);
 
-  // anything the dashboard already treats as an alarm can be forced red here
-  const dangerKeys = useMemo(
-    () => (Object.entries(readings) as [SensorKey, any][])
-      .filter(([, v]) => typeof v === "object" && v?.status === "danger").map(([k]) => k),
-    [readings]
+  const readings: Readings = useMemo(
+    () => ({
+      gas: { value: d.gas ?? 0, unit: "PPM" },
+      oxygen: { value: d.spo2 ?? 0, unit: "%" },
+      noise: { value: d.noise ?? 0, unit: "dB" },
+      light: { value: d.light ?? 0, unit: "Lux" },
+      distance: { value: d.distance ?? 0, unit: "cm" },
+      worn: { value: d.worn ? "YES" : "NO" },
+      heart: { value: d.heart_rate ?? 0, unit: "BPM" },
+      dht: { value: `${d.temperature ?? 0}C / ${d.humidity ?? 0}%` },
+      imu: { value: d.fall ? "FALL" : "OK" },
+    }),
+    [d]
   );
+
+  // same alarm rules as the main dashboard
+  const dangerKeys = useMemo(() => {
+    const k: SensorKey[] = [];
+    if (d.gas > 300) k.push("gas");
+    if (d.temperature > 40) k.push("dht");
+    if (d.spo2 < 92) k.push("oxygen");
+    if (d.distance < 100 && d.distance > 0) k.push("distance");
+    if (d.fall) k.push("imu");
+    if (d.worn === false) k.push("worn");
+    return k;
+  }, [d]);
 
   return (
     <main className="p-6 space-y-3">
-      <SmartWorker3D readings={readings} dangerKeys={dangerKeys} onSelect={(k, p) => setPicked(`${p}:${k}`)} />
-      <p className="text-sm text-slate-400">Selected: {picked || "click a sensor"}</p>
+      <SmartWorker3D
+        readings={readings}
+        dangerKeys={dangerKeys}
+        onSelect={(k, p) => setPicked(`${p}:${k}`)}
+      />
+      <p className="text-sm text-slate-400">
+        Selected: {picked || "click a sensor"}
+      </p>
     </main>
   );
 }
