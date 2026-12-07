@@ -21,10 +21,15 @@ export async function POST(req: Request) {
       recommendations.push("أخذ استراحة في مكان بارد وشرب كميات كبيرة من المياه.");
     }
     
-    if (data.spo2 < 92) {
+    // أكسجين الدم SpO2: 95 وأعلى طبيعي، 91-94 تحذير، 90 وأقل خطر
+    if (data.spo2 > 0 && data.spo2 <= 90) {
       score -= 25;
-      analysisText += "انخفاض في مستوى الأكسجين. ";
-      recommendations.push("الجلوس في منطقة جيدة التهوية واستدعاء المساعدة الطبية.");
+      analysisText += "أكسجين الدم منخفض بشكل خطير. ";
+      recommendations.push("الجلوس في منطقة جيدة التهوية واستدعاء المساعدة الطبية فوراً.");
+    } else if (data.spo2 > 90 && data.spo2 <= 94) {
+      score -= 10;
+      analysisText += "أكسجين الدم أقل من الطبيعي. ";
+      recommendations.push("أخذ استراحة ومراقبة التنفس، وطلب المساعدة لو استمر الانخفاض.");
     }
     
     if (data.distance < 100 && data.distance > 0) {

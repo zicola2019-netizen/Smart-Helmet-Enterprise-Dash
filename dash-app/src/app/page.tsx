@@ -35,7 +35,8 @@ export default function Home() {
 
       if (data.gas > 300) { score -= 30; analysisText += "تسريب غاز خطير. "; recs.push("إخلاء المنطقة فوراً وتشغيل التهوية."); }
       if (data.temperature > 40) { score -= 20; analysisText += "إجهاد حراري شديد. "; recs.push("أخذ استراحة وشرب مياه."); }
-      if (data.spo2 < 92) { score -= 25; analysisText += "نقص في الأكسجين. "; recs.push("الجلوس في مكان جيد التهوية."); }
+      if (data.spo2 > 0 && data.spo2 <= 90) { score -= 25; analysisText += "أكسجين الدم منخفض بشكل خطير. "; recs.push("الجلوس في مكان جيد التهوية واستدعاء المساعدة الطبية فوراً."); }
+      else if (data.spo2 > 90 && data.spo2 <= 94) { score -= 10; analysisText += "أكسجين الدم أقل من الطبيعي. "; recs.push("أخذ استراحة ومراقبة التنفس، وطلب المساعدة لو استمر الانخفاض."); }
       if (data.distance < 100 && data.distance > 0) { score -= 15; analysisText += "خطر اصطدام قريب. "; recs.push("الابتعاد عن المعدات فوراً."); }
       if (!data.worn) { score -= 10; analysisText += "الخوذة غير مرتدية. "; recs.push("ارتداء الخوذة فوراً."); }
 
@@ -48,6 +49,11 @@ export default function Home() {
       setIsAnalyzing(false);
     }, 800); // تأخير 0.8 ثانية للشكل فقط
   };
+
+  // SpO2 bands: 95+ normal, 91-94 warning, 90 and below danger
+  const spo2 = Number(data.spo2) || 0;
+  const spo2Band = spo2 >= 95 ? "NORMAL" : spo2 >= 91 ? "WARNING" : "DANGER";
+  const spo2Color = spo2 >= 95 ? "text-green-400" : spo2 >= 91 ? "text-amber-400" : "text-red-400";
 
   const phoneNumber = "201283605279";
   const locationLink = "https://maps.google.com/?q=30.0444,31.2357";
@@ -103,8 +109,9 @@ export default function Home() {
             <p className="text-xl md:text-2xl font-black">{data.heart_rate} <span className="text-sm text-gray-400">BPM</span></p>
           </div>
           <div className="bg-gray-800 p-4 rounded-2xl border border-gray-700 shadow-lg">
-            <p className="text-blue-400 text-xs font-bold mb-1">🫁 OXYGEN</p>
+            <p className="text-blue-400 text-xs font-bold mb-1">🫁 BLOOD OXYGEN (SpO2)</p>
             <p className="text-xl md:text-2xl font-black">{data.spo2} <span className="text-sm text-gray-400">%</span></p>
+            <p className={`text-xs font-bold mt-1 ${spo2 > 0 ? spo2Color : "text-gray-500"}`}>{spo2 > 0 ? spo2Band : "NO DATA"}</p>
           </div>
           <div className="bg-gray-800 p-4 rounded-2xl border border-gray-700 shadow-lg">
             <p className="text-yellow-400 text-xs font-bold mb-1">📡 DISTANCE</p>

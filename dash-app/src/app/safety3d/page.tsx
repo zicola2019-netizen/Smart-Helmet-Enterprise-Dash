@@ -37,7 +37,7 @@ export default function Page() {
     const k: SensorKey[] = [];
     if (d.gas > 300) k.push("gas");
     if (d.temperature > 40) k.push("dht");
-    if (d.spo2 < 92) k.push("oxygen");
+    if (d.spo2 > 0 && d.spo2 <= 90) k.push("oxygen");
     if (d.distance < 100 && d.distance > 0) k.push("distance");
     if (d.fall) k.push("imu");
     if (d.worn === false) k.push("worn");
