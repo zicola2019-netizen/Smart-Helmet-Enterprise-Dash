@@ -115,6 +115,19 @@ export default function Home() {
     data.spo2, data.distance, data.light, data.noise,
   ].filter((v: number) => Number(v) > 0).length;
 
+  const matrix = [
+    { name: "Temperature", value: `${data.temperature} °C`, alert: Number(data.temperature) > 40 },
+    { name: "Humidity", value: `${data.humidity} %`, alert: false },
+    { name: "Gas", value: `${data.gas} ppm`, alert: Number(data.gas) > 300 },
+    { name: "Heart rate", value: `${data.heart_rate} bpm`, alert: false },
+    { name: "Blood oxygen", value: `${data.spo2} %`, alert: spo2 > 0 && spo2 <= 90 },
+    { name: "Distance", value: `${data.distance} cm`, alert: Number(data.distance) > 0 && Number(data.distance) < 100 },
+    { name: "Light", value: `${data.light} lux`, alert: false },
+    { name: "Noise", value: `${data.noise} dB`, alert: false },
+    { name: "Fall", value: data.fall ? "DETECTED" : "SECURE", alert: !!data.fall },
+    { name: "Helmet worn", value: data.worn ? "YES" : "NO", alert: !data.worn },
+  ];
+
   const spo2Accent = spo2 >= 95 ? "bg-emerald-500" : spo2 >= 91 ? "bg-amber-500" : "bg-rose-500";
   const bandChip =
     spo2 >= 95
@@ -304,6 +317,27 @@ export default function Home() {
           <div className={card}>
             <p className={label}><HardHat className="h-3.5 w-3.5" /> Helmet Worn</p>
             <p className={`text-2xl font-semibold ${data.worn ? "text-emerald-400" : "text-rose-400"}`}>{data.worn ? "YES" : "NO"}</p>
+          </div>
+
+          <div className="col-span-2 overflow-hidden rounded-xl border border-slate-800 bg-slate-900/70 md:col-span-3">
+            <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Sensor matrix</p>
+              <p className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
+                <span className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${data.danger ? "bg-rose-400" : "bg-emerald-400"}`} />
+                {sensorsOnline}/8 online
+              </p>
+            </div>
+            <div className="divide-y divide-slate-800/70">
+              {matrix.map((row) => (
+                <div key={row.name} className="flex items-center justify-between px-3 py-[7px]">
+                  <span className="font-mono text-[11px] uppercase tracking-wider text-slate-500">{row.name}</span>
+                  <span className="flex items-center gap-2">
+                    <span className={`font-mono text-[11px] font-semibold tabular-nums ${row.alert ? "text-rose-400" : "text-slate-200"}`}>{row.value}</span>
+                    <span className={`h-1.5 w-1.5 rounded-full ${row.alert ? "bg-rose-500" : "bg-emerald-500/70"}`} />
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 

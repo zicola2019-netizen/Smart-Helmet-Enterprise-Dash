@@ -106,7 +106,7 @@ export default function Page() {
         </div>
 
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-          <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500"><Heart className="h-3.5 w-3.5" /> Heart rate</p>
+          <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500"><Heart className="h-3.5 w-3.5" /> Heart</p>
           <p className="mt-2 text-4xl font-semibold leading-none text-slate-100">{d.heart_rate ?? "--"}<span className="ml-1 text-xs font-normal text-slate-500">bpm</span></p>
         </div>
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
