@@ -261,6 +261,10 @@ export function evaluate(d: HelmetData): Evaluation {
     score -= r.band === "danger" ? r.channel.weight.danger : r.channel.weight.warning;
   }
 
+  // A danger reading must never present as a high score.
+  if (dangers.length) score = Math.min(score, 60);
+  else if (warnings.length) score = Math.min(score, 85);
+
   return {
     results,
     active,
