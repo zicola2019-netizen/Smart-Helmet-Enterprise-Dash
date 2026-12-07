@@ -50,10 +50,12 @@ export default function Home() {
   }, [ev]);
 
   const hero = ev.worst;
-  const sensorsOnline = [
-    data.temperature, data.humidity, data.gas, data.heart_rate,
-    data.spo2, data.distance, data.light, data.noise,
-  ].filter((v) => Number(v) > 0).length;
+  // 10 channels total: 8 numeric sensors plus the fall and worn flags, which always report.
+  const channelsOnline =
+    [
+      data.temperature, data.humidity, data.gas, data.heart_rate,
+      data.spo2, data.distance, data.light, data.noise,
+    ].filter((v) => Number(v) > 0).length + 2;
 
   const phoneNumber = "201283605279";
   const locationLink = "https://maps.google.com/?q=30.0444,31.2357";
@@ -115,7 +117,7 @@ export default function Home() {
       {/* Control-room status bar: every value comes from the shared rule engine */}
       <div className="relative mx-auto mb-4 max-w-6xl overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80">
         <div className="flex flex-wrap items-center divide-x divide-slate-800 font-mono text-[11px] uppercase tracking-wider text-slate-500">
-          <span className="px-3 py-2">Sensors <b className="ml-1 text-slate-100">{sensorsOnline}/8</b></span>
+          <span className="px-3 py-2">Channels <b className="ml-1 text-slate-100">{channelsOnline}/10</b></span>
           <span className="px-3 py-2">Alerts <b className={`ml-1 ${ev.active.length ? "text-rose-400" : "text-emerald-400"}`}>{ev.active.length}</b></span>
           <span className="px-3 py-2">Worst <b className={`ml-1 ${bandText(ev.level)}`}>{hero ? hero.channel.label : "none"}</b></span>
           <span className="px-3 py-2">Score <b className={`ml-1 ${bandText(ev.level)}`}>{ev.score}</b></span>
