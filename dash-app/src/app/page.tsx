@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import TrendChart from "@/components/TrendChart";
 import DemoBar from "@/components/DemoBar";
 import { useHelmetData } from "@/lib/useHelmetData";
-import { evaluate, reasonText, type Band, type ChannelKey, type Evaluation } from "@/lib/rules";
+import { evaluate, reasonText, countLimits, limitLabel, type Band, type ChannelKey, type Evaluation } from "@/lib/rules";
 import {
   HardHat, Thermometer, Droplet, Wind, Heart, Activity, Ruler, Sun, Volume,
   ShieldAlert, MapPin, Sparkles, AlertTriangle, CheckCircle, MessageCircle,
@@ -39,7 +39,7 @@ const bandPanel = (b: Band) =>
 const bandDot = (b: Band) => (b === "danger" ? "bg-rose-500" : b === "warning" ? "bg-amber-400" : "bg-emerald-500/70");
 
 export default function Home() {
-  const { data, isDemo, scenario, setScenario, updated } = useHelmetData();
+  const { data, isDemo, scenario, setScenario, updated, reported } = useHelmetData();
   const ev: Evaluation = useMemo(() => evaluate(data), [data]);
   const [showReport, setShowReport] = useState(false);
 
@@ -50,12 +50,10 @@ export default function Home() {
   }, [ev]);
 
   const hero = ev.worst;
-  // 10 channels total: 8 numeric sensors plus the fall and worn flags, which always report.
-  const channelsOnline =
-    [
-      data.temperature, data.humidity, data.gas, data.heart_rate,
-      data.spo2, data.distance, data.light, data.noise,
-    ].filter((v) => Number(v) > 0).length + 2;
+  // Channels the device actually published this cycle. This is a presence count,
+  // not a limit count: a real 0 (dark room, calibrated gas baseline) still counts.
+  const channelsReporting = reported;
+  const counts = countLimits(ev);
 
   const phoneNumber = "201283605279";
   const locationLink = "https://maps.google.com/?q=30.0444,31.2357";
@@ -117,11 +115,17 @@ export default function Home() {
       {/* Control-room status bar: every value comes from the shared rule engine */}
       <div className="relative mx-auto mb-4 max-w-6xl overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80">
         <div className="flex flex-wrap items-center divide-x divide-slate-800 font-mono text-[11px] uppercase tracking-wider text-slate-500">
-          <span className="px-3 py-2">Channels <b className="ml-1 text-slate-100">{channelsOnline}/10</b></span>
+          <span className="px-3 py-2">Channels <b className="ml-1 text-slate-100">{channelsReporting}/10</b> <span className="normal-case tracking-normal text-slate-500">reporting</span></span>
           {ev.isPaused && (
             <span className="px-3 py-2">Paused <b className="ml-1 text-slate-400">{ev.pausedResults.length}</b></span>
           )}
-          <span className="px-3 py-2">Alerts <b className={`ml-1 ${ev.active.length ? "text-rose-400" : "text-emerald-400"}`}>{ev.active.length}</b></span>
+          <span className="px-3 py-2">Out of limits <b className={`ml-1 ${counts.total ? "text-rose-400" : "text-emerald-400"}`}>{counts.total}</b>
+            {counts.total > 0 && (
+              <span className="ml-2 normal-case tracking-normal text-slate-500">
+                {counts.danger} danger · {counts.warning} warning
+              </span>
+            )}
+          </span>
           <span className="px-3 py-2">Worst <b className={`ml-1 ${bandText(ev.level)}`}>{hero ? hero.channel.label : "none"}</b></span>
           <span className="px-3 py-2">Score <b className={`ml-1 ${bandText(ev.level)}`}>{ev.score}</b></span>
           <span className="px-3 py-2">Helmet <b className={`ml-1 ${byKey.worn?.band === "ok" ? "text-emerald-400" : "text-rose-400"}`}>{data.worn ? "WORN" : "OFF"}</b></span>
@@ -279,7 +283,7 @@ export default function Home() {
               </p>
               <p className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
                 <span className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${ev.level === "ok" ? "bg-emerald-400" : ev.level === "warning" ? "bg-amber-400" : "bg-rose-400"}`} />
-                {ev.active.length} outside limits
+                {limitLabel(ev)}
               </p>
             </div>
             <div className="divide-y divide-slate-800/70">

@@ -6,10 +6,16 @@ import { ref, onValue } from "firebase/database";
 import type { HelmetData } from "@/lib/rules";
 import { DEMO_EVENT, DEMO_KEY, EMPTY_DATA, scenarioData, type Scenario } from "@/lib/demo";
 
+const REPORTED_FIELDS = [
+  "temperature", "humidity", "gas", "heart_rate", "spo2",
+  "distance", "light", "noise", "fall", "worn",
+] as const;
+
 export function useHelmetData() {
   const [live, setLive] = useState<HelmetData>(EMPTY_DATA);
   const [scenario, setScenarioState] = useState<Scenario>("live");
   const [updated, setUpdated] = useState<Date | null>(null);
+  const [reported, setReported] = useState(0);
 
   useEffect(() => {
     const unsub = onValue(ref(db, "helmet_data"), (snap) => {
@@ -17,6 +23,10 @@ export function useHelmetData() {
       if (val) {
         setLive({ ...EMPTY_DATA, ...val });
         setUpdated(new Date());
+        // how many of the ten channels the device actually published this cycle
+        setReported(
+          REPORTED_FIELDS.filter((k) => val[k] !== undefined && val[k] !== null).length
+        );
       }
     });
     return () => unsub();
@@ -59,5 +69,5 @@ export function useHelmetData() {
   const isDemo = scenario !== "live" && demoData !== null;
   const data: HelmetData = isDemo ? { ...EMPTY_DATA, ...demoData } : live;
 
-  return { data, isDemo, scenario, setScenario, updated };
+  return { data, isDemo, scenario, setScenario, updated, reported: isDemo ? 10 : reported };
 }

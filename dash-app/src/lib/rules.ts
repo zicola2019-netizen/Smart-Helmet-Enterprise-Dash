@@ -305,3 +305,21 @@ export function reasonText(ev: Evaluation): string {
   if (ev.dangers.length === 0 && ev.warnings.length === 0) return "All parameters within limits";
   return [...ev.dangers, ...ev.warnings].map((r) => r.message).join("; ");
 }
+
+// One count for every surface. "Outside limits" always means danger + warning
+// channels, and the split is always shown next to it so a reader can reconcile
+// the number with the list of reasons the device prints.
+export type LimitCounts = { danger: number; warning: number; total: number };
+
+export function countLimits(ev: Evaluation): LimitCounts {
+  return { danger: ev.dangers.length, warning: ev.warnings.length, total: ev.active.length };
+}
+
+export function limitLabel(ev: Evaluation): string {
+  const c = countLimits(ev);
+  if (c.total === 0) return "0 outside limits";
+  const parts: string[] = [];
+  if (c.danger) parts.push(`${c.danger} danger`);
+  if (c.warning) parts.push(`${c.warning} warning`);
+  return `${c.total} outside limits (${parts.join(" · ")})`;
+}
