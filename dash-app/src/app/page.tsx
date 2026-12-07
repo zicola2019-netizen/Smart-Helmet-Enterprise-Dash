@@ -103,6 +103,9 @@ export default function Home() {
               {isDemo ? "DEMO" : ev.level === "ok" ? "Live" : "Alert"} · {isDemo ? "no device data" : "Firebase"}
               {updated && !isDemo ? ` · ${updated.toLocaleTimeString()}` : ""}
             </span>
+            <a href="/simulator" className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100">
+              Open sensor simulator
+            </a>
             <a href="/safety3d" className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100">
               Open 3D Worker View
             </a>
