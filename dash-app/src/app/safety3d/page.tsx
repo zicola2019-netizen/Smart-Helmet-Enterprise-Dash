@@ -114,6 +114,12 @@ export default function Page() {
         </span>
       </div>
 
+      {ev.isPaused && (
+        <p className="relative mx-auto mb-3 max-w-6xl text-xs text-slate-500">
+          {ev.pausedResults.length} channels paused until the helmet is worn again — the model keeps their last values but they are not monitored.
+        </p>
+      )}
+
       {/* Key vitals in the page flow, above the model: nothing overlaps the 3D view */}
       <section className="relative mx-auto mb-4 grid max-w-6xl grid-cols-3 gap-3 md:grid-cols-4">
         <div className={`col-span-3 rounded-2xl border p-4 md:col-span-1 ${bandTile(spo2Band)}`}>

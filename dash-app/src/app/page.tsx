@@ -118,6 +118,9 @@ export default function Home() {
       <div className="relative mx-auto mb-4 max-w-6xl overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80">
         <div className="flex flex-wrap items-center divide-x divide-slate-800 font-mono text-[11px] uppercase tracking-wider text-slate-500">
           <span className="px-3 py-2">Channels <b className="ml-1 text-slate-100">{channelsOnline}/10</b></span>
+          {ev.isPaused && (
+            <span className="px-3 py-2">Paused <b className="ml-1 text-slate-400">{ev.pausedResults.length}</b></span>
+          )}
           <span className="px-3 py-2">Alerts <b className={`ml-1 ${ev.active.length ? "text-rose-400" : "text-emerald-400"}`}>{ev.active.length}</b></span>
           <span className="px-3 py-2">Worst <b className={`ml-1 ${bandText(ev.level)}`}>{hero ? hero.channel.label : "none"}</b></span>
           <span className="px-3 py-2">Score <b className={`ml-1 ${bandText(ev.level)}`}>{ev.score}</b></span>
@@ -166,6 +169,11 @@ export default function Home() {
                 ? `Simulated scenario · ${scenario} · not device data`
                 : `Live readings from the helmet · ${updated ? updated.toLocaleTimeString() : "connecting"}`}
             </p>
+            {ev.isPaused && (
+              <p className="mt-1.5 text-xs text-slate-400">
+                {ev.pausedResults.length} channels paused until the helmet is worn again — values stay visible below.
+              </p>
+            )}
           </div>
         </div>
 
@@ -250,8 +258,11 @@ export default function Home() {
             const Icon = ICONS[k];
             const isFlag = k === "fall" || k === "worn";
             return (
-              <div key={k} className={card}>
-                <p className={label}><Icon className="h-3.5 w-3.5" /> {r.channel.label}</p>
+              <div key={k} className={`${card} ${r.paused ? "opacity-50" : ""}`}>
+                <p className={label}>
+                  <Icon className="h-3.5 w-3.5" /> {r.channel.label}
+                  {r.paused && <span className="ml-auto rounded border border-slate-700 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-slate-500">paused</span>}
+                </p>
                 <p className={isFlag ? `text-2xl font-semibold ${bandText(r.band)}` : value}>
                   {r.value}
                   {!isFlag && <span className={unit}>{r.channel.unit}</span>}
@@ -262,7 +273,10 @@ export default function Home() {
 
           <div className="col-span-2 overflow-hidden rounded-xl border border-slate-800 bg-slate-900/70 md:col-span-3">
             <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Sensor matrix · all 10 channels</p>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                Sensor matrix · all 10 channels
+                {ev.isPaused && <span className="ml-2 normal-case tracking-normal text-slate-500">— greyed rows are not monitored while the helmet is off</span>}
+              </p>
               <p className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
                 <span className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${ev.level === "ok" ? "bg-emerald-400" : ev.level === "warning" ? "bg-amber-400" : "bg-rose-400"}`} />
                 {ev.active.length} outside limits
@@ -270,13 +284,18 @@ export default function Home() {
             </div>
             <div className="divide-y divide-slate-800/70">
               {ev.results.map((r) => (
-                <div key={r.channel.key} className="flex items-center justify-between px-3 py-[7px]">
+                <div key={r.channel.key} className={`flex items-center justify-between px-3 py-[7px] ${r.paused ? "opacity-50" : ""}`}>
                   <span className="font-mono text-[11px] uppercase tracking-wider text-slate-500">{r.channel.label}</span>
                   <span className="flex items-center gap-2">
-                    <span className={`font-mono text-[11px] font-semibold tabular-nums ${r.band === "ok" ? "text-slate-200" : bandText(r.band)}`}>
+                    {r.paused && (
+                      <span className="rounded border border-slate-700 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                        paused
+                      </span>
+                    )}
+                    <span className={`font-mono text-[11px] font-semibold tabular-nums ${r.paused ? "text-slate-500" : r.band === "ok" ? "text-slate-200" : bandText(r.band)}`}>
                       {r.value}{r.channel.unit ? ` ${r.channel.unit}` : ""}
                     </span>
-                    <span className={`h-1.5 w-1.5 rounded-full ${bandDot(r.band)}`} />
+                    <span className={`h-1.5 w-1.5 rounded-full ${r.paused ? "bg-slate-600" : bandDot(r.band)}`} />
                   </span>
                 </div>
               ))}
@@ -329,6 +348,11 @@ export default function Home() {
             <div className="space-y-4">
               <div>
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Findings · per sensor</p>
+                {ev.isPaused && (
+                  <p className="mb-2 text-xs text-slate-500">
+                    {ev.pausedResults.length} قنوات متوقفة مؤقتاً لأن الخوذة مش مرتدية — القيم ظاهرة لكنها مش داخلة في التقييم.
+                  </p>
+                )}
                 <ul className="grid gap-1.5 md:grid-cols-2">
                   {ev.results.map((r) => (
                     <li key={r.channel.key} className="flex items-start gap-2 text-sm">
@@ -337,9 +361,9 @@ export default function Home() {
                       ) : (
                         <AlertTriangle className={`mt-0.5 h-4 w-4 shrink-0 ${r.band === "danger" ? "text-rose-400" : "text-amber-400"}`} />
                       )}
-                      <span className={r.band === "ok" ? "text-slate-400" : "text-slate-200"}>
+                      <span className={r.paused ? "text-slate-500" : r.band === "ok" ? "text-slate-400" : "text-slate-200"}>
                         {r.channel.labelAr}: {r.value}{r.channel.unit ? ` ${r.channel.unit}` : ""}
-                        {r.band !== "ok" ? ` · ${r.band === "danger" ? "خطر" : "تحذير"}` : ""}
+                        {r.paused ? " · متوقف" : r.band !== "ok" ? ` · ${r.band === "danger" ? "خطر" : "تحذير"}` : ""}
                       </span>
                     </li>
                   ))}

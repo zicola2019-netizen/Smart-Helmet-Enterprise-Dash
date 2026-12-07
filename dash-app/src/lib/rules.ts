@@ -225,30 +225,51 @@ export const CHANNELS: Channel[] = [
 export type ChannelResult = {
   channel: Channel;
   band: Band;
+  // band the raw reading would have had, even while paused
+  rawBand: Band;
+  // true when the channel is not monitored (helmet not worn)
+  paused: boolean;
   value: string | number;
   message: string;
   messageAr: string;
 };
+
+// While the helmet is off, the sensors on it are measuring a helmet lying on a bench,
+// not a worker, so every channel except "worn" is paused: no alert, no score.
+export const PAUSED_KEYS: ChannelKey[] = [
+  "fall", "gas", "spo2", "heart", "temperature", "distance", "noise", "light", "humidity",
+];
 
 export type Evaluation = {
   results: ChannelResult[];
   active: ChannelResult[];
   dangers: ChannelResult[];
   warnings: ChannelResult[];
+  pausedResults: ChannelResult[];
   worst: ChannelResult | null;
   level: Band;
   score: number;
+  isPaused: boolean;
 };
 
 export function evaluate(d: HelmetData): Evaluation {
-  const results: ChannelResult[] = CHANNELS.map((channel) => ({
-    channel,
-    band: channel.band(d),
-    value: channel.value(d),
-    message: channel.message(d),
-    messageAr: channel.messageAr(d),
-  }));
+  const isPaused = d.worn === false;
 
+  const results: ChannelResult[] = CHANNELS.map((channel) => {
+    const rawBand = channel.band(d);
+    const paused = isPaused && PAUSED_KEYS.includes(channel.key);
+    return {
+      channel,
+      band: paused ? "ok" : rawBand,
+      rawBand,
+      paused,
+      value: channel.value(d),
+      message: channel.message(d),
+      messageAr: channel.messageAr(d),
+    };
+  });
+
+  const pausedResults = results.filter((r) => r.paused);
   const active = results.filter((r) => r.band !== "ok");
   const dangers = active.filter((r) => r.band === "danger");
   const warnings = active.filter((r) => r.band === "warning");
@@ -270,14 +291,17 @@ export function evaluate(d: HelmetData): Evaluation {
     active,
     dangers,
     warnings,
+    pausedResults,
     worst,
     level,
     score: Math.max(0, Math.min(100, score)),
+    isPaused,
   };
 }
 
 // Composed reason lines, used by the alert banner and the WhatsApp SOS body.
 export function reasonText(ev: Evaluation): string {
+  if (ev.isPaused) return "Helmet is not being worn - readings paused";
   if (ev.dangers.length === 0 && ev.warnings.length === 0) return "All parameters within limits";
   return [...ev.dangers, ...ev.warnings].map((r) => r.message).join("; ");
 }
