@@ -7,8 +7,9 @@ import { FEATURES, UNITS, predict, MODEL_CARD } from '@/lib/model/predict';
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-// Accepts either {features: [7 numbers]} in the documented order, or an object keyed by
-// feature name. The order is fixed: HR, SpO2, env_temp, humidity, MQ135, acc_mag, gyro_mag.
+// Accepts either {features: [11 numbers]} in the documented order, or an object keyed by
+// channel name. The order is fixed and is the firmware's own key order:
+// temperature, humidity, gas, heart_rate, spo2, light, noise, distance, worn, acc_mag, gyro_mag.
 function readFeatures(body: unknown): { values?: number[]; error?: string } {
   if (!body || typeof body !== 'object') return { error: 'body must be a JSON object' };
   const b = body as Record<string, unknown>;
@@ -66,15 +67,15 @@ export async function POST(req: Request) {
 }
 
 // The contract, so the dashboard, the ESP32 payload and anyone testing by hand read the
-// same feature order, units and model card.
+// same channel order, units and model card.
 export async function GET() {
   return NextResponse.json({
     model: MODEL_CARD,
     features: FEATURES,
     units: UNITS,
     example: {
-      request: { features: [78, 98, 28.5, 45, 120, 1.02, 3.4] },
-      note: 'HR, SpO2, env_temp, humidity, MQ135, acc_mag, gyro_mag in that order, raw units',
+      request: { features: [28.5, 45, 120, 78, 98, 420, 62, 240, 1, 1.02, 12] },
+      note: 'temperature, humidity, gas, heart_rate, spo2, light, noise, distance, worn, acc_mag, gyro_mag - raw values in that order',
     },
   });
 }

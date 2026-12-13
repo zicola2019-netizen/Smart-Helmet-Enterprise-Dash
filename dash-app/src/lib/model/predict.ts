@@ -4,16 +4,36 @@
 // were exported to TensorFlow Lite for the helmet, written as plain numbers so a serverless
 // route can score a reading with no Python and no native build. predict() is a direct port of
 // the bundle's own predict.mjs helper, which the training script cross-checked against the
-// exported TFLite model (9/9 label agreement, max probability difference 1.1e-07).
+// exported TFLite model.
 //
-// Feature order is fixed and must match the ESP32 payload character for character:
-//   HR, SpO2, env_temp, humidity, MQ135, acc_mag, gyro_mag
+// The inputs are the channels the helmet and vest actually publish, in the firmware's own key
+// spellings, in this fixed order:
+//   temperature, humidity, gas, heart_rate, spo2, light, noise, distance, worn, acc_mag, gyro_mag
 import bundle from "./model.json";
 import card from "./model-card.json";
 
 export const FEATURES = bundle.features as readonly string[];
 export const CLASSES = bundle.classes as readonly string[];
 export const UNITS = bundle.units as Record<string, string>;
+export const PARTS = bundle.parts as Record<string, string>;
+export const COMPONENTS = bundle.components as Record<string, string>;
+
+export type Channel = {
+  key: string;
+  unit: string;
+  part: string;
+  component: string;
+  index: number;
+};
+
+/** The model's inputs, in trained order, each with the part and component it comes from. */
+export const CHANNELS: Channel[] = FEATURES.map((key, index) => ({
+  key,
+  index,
+  unit: UNITS[key] ?? "",
+  part: PARTS[key] ?? "",
+  component: COMPONENTS[key] ?? "",
+}));
 
 type Layer = { weights: number[][]; bias: number[]; activation: string };
 
@@ -30,9 +50,9 @@ export const MODEL_CARD = {
   trained_on: card.trained_on,
   dataset_note: card.dataset_note,
   rows: card.rows,
+  best_classical: card.best_classical,
   classes: CLASSES,
-  features: FEATURES,
-  units: UNITS,
+  channels: CHANNELS,
 };
 
 const relu = (x: number[]) => x.map((v) => Math.max(0, v));
@@ -52,7 +72,7 @@ export type Prediction = {
   warnings: string[];
 };
 
-/** Score one reading: seven raw values in FEATURES order, in their own units. */
+/** Score one reading: raw values in FEATURES order, in their own units. */
 export function predict(values: number[]): Prediction {
   if (!Array.isArray(values) || values.length !== FEATURES.length) {
     throw new Error(

@@ -1,10 +1,11 @@
 "use client";
-// The trained model, live. Sends the seven raw readings the helmet publishes to
-// /api/predict and shows the model's own three class probabilities, its accuracy on
-// the held-out test split and how long inference took. Nothing here is a placeholder:
-// the numbers come back from the exported artifact on every reading.
+// The trained model, live. Sends the channels the helmet and vest publish, in the firmware's
+// own key order, to /api/predict and shows the model's own three class probabilities, its
+// accuracy on the held-out test split and how long inference took. Nothing here is a
+// placeholder: the numbers come back from the exported artifact on every reading.
 import { useEffect, useRef, useState } from "react";
 import type { HelmetData } from "@/lib/rules";
+import card from "@/lib/model/model-card.json";
 
 type Probabilities = { green: number; yellow: number; red: number };
 
@@ -18,20 +19,25 @@ type PredictResponse = {
   model: {
     name: string;
     test_accuracy: number;
-    red_recall?: number;
+    red_recall: number;
     trained_on: string;
     dataset_note?: string;
     rows?: number;
-    classes?: string[];
+    best_classical?: { name: string; test_accuracy: number; red_recall: number };
   };
 };
 
 type State =
-  | { kind: "idle" }
-  | { kind: "waiting" }
+  | { kind: "waiting"; missing: string[] }
   | { kind: "loading" }
   | { kind: "ok"; data: PredictResponse; roundTripMs: number }
   | { kind: "error"; message: string };
+
+type Excluded = { key: string; part: string; component: string; reason: string };
+const EXCLUDED = card.excluded as Excluded[];
+// Channel metadata comes from the model card, not the weights: the browser never downloads
+// model.json. The route does the scoring.
+const CHANNELS = card.channels as { key: string; index: number; unit: string; part: string; component: string }[];
 
 const CLASSES = [
   { key: "green" as const, label: "Green", labelAr: "آمن", bar: "bg-emerald-500", text: "text-emerald-400", border: "border-emerald-900/70 bg-emerald-950/40" },
@@ -39,36 +45,29 @@ const CLASSES = [
   { key: "red" as const, label: "Red", labelAr: "خطر", bar: "bg-rose-500", text: "text-rose-400", border: "border-rose-900/70 bg-rose-950/40" },
 ];
 
-// The seven inputs the model was trained on, in the trained order. The first five come
-// straight from the helmet payload; acc_mag and gyro_mag are the MPU6050 magnitudes,
-// which only appear once the firmware publishes them.
-const INPUTS = [
-  { key: "HR", label: "HR", unit: "bpm", field: "heart_rate" as keyof HelmetData },
-  { key: "SpO2", label: "SpO2", unit: "%", field: "spo2" as keyof HelmetData },
-  { key: "env_temp", label: "env_temp", unit: "°C", field: "temperature" as keyof HelmetData },
-  { key: "humidity", label: "humidity", unit: "%", field: "humidity" as keyof HelmetData },
-  { key: "MQ135", label: "MQ135", unit: "ppm", field: "gas" as keyof HelmetData },
-  { key: "acc_mag", label: "acc_mag", unit: "g", field: "acc_mag" as keyof HelmetData },
-  { key: "gyro_mag", label: "gyro_mag", unit: "°/s", field: "gyro_mag" as keyof HelmetData },
-];
+// One row per model input, read straight off the live payload by its firmware key.
+// `worn` arrives as a boolean and the model takes it as 0/1, which is the only conversion.
+function readValue(data: HelmetData, key: string): number | null {
+  const raw = (data as Record<string, unknown>)[key];
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === "boolean") return raw ? 1 : 0;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
 
 export default function ModelPanel({ data, isDemo }: { data: HelmetData; isDemo: boolean }) {
-  const [state, setState] = useState<State>({ kind: "idle" });
+  const [state, setState] = useState<State>({ kind: "loading" });
   const abortRef = useRef<AbortController | null>(null);
 
-  const values = INPUTS.map((input) => {
-    const raw = data[input.field];
-    const n = typeof raw === "number" ? raw : Number(raw);
-    return Number.isFinite(n) && raw !== undefined && raw !== null ? n : null;
-  });
-  const missing = INPUTS.filter((_, i) => values[i] === null).map((i) => i.key);
-
-  // Re-score when the readings change. Debounced so a fast serial stream does not
-  // fire a request per cycle.
+  const values = CHANNELS.map((c) => readValue(data, c.key));
+  const missing = CHANNELS.filter((_, i) => values[i] === null).map((c) => c.key);
   const signature = values.join("|");
+
+  // Re-score when the readings change. Debounced so a fast serial stream does not fire a
+  // request per cycle.
   useEffect(() => {
     if (missing.length > 0) {
-      setState({ kind: "waiting" });
+      setState({ kind: "waiting", missing });
       return;
     }
     const timer = setTimeout(() => {
@@ -98,13 +97,13 @@ export default function ModelPanel({ data, isDemo }: { data: HelmetData; isDemo:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, missing.length]);
 
-  const card = "rounded-xl border border-slate-800 bg-slate-900/70";
   const label = "text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500";
   const result = state.kind === "ok" ? state.data : null;
   const winner = result ? CLASSES.find((c) => c.key === result.label) : null;
+  const parts = Array.from(new Set(CHANNELS.map((c) => c.part)));
 
   return (
-    <section className={`relative mx-auto mb-6 max-w-6xl ${card} p-4`}>
+    <section className="relative mx-auto mb-6 max-w-6xl rounded-xl border border-slate-800 bg-slate-900/70 p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
         <div className="flex items-center gap-2">
           <span className="flex h-7 w-7 items-center justify-center rounded-md border border-teal-900/70 bg-teal-950/40 font-mono text-[11px] font-bold text-teal-300">
@@ -113,24 +112,20 @@ export default function ModelPanel({ data, isDemo }: { data: HelmetData; isDemo:
           <div>
             <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-200">Model · alert level</h2>
             <p className="text-[11px] text-slate-500">
-              Trained classifier scoring the same seven readings · separate from the rule engine
+              Trained classifier reading the helmet and vest channels · separate from the rule engine
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider">
+          <span className="rounded border border-slate-800 bg-slate-950/60 px-2 py-1 text-slate-400">{card.name}</span>
+          <span className="rounded border border-slate-800 bg-slate-950/60 px-2 py-1 text-slate-400">
+            acc <b className="text-slate-100">{(card.test_accuracy * 100).toFixed(2)}%</b>
+          </span>
+          <span className="rounded border border-slate-800 bg-slate-950/60 px-2 py-1 text-slate-400">
+            red recall <b className="text-rose-300">{(card.red_recall * 100).toFixed(2)}%</b>
+          </span>
           {result && (
             <>
-              <span className="rounded border border-slate-800 bg-slate-950/60 px-2 py-1 text-slate-400">
-                {result.model.name}
-              </span>
-              <span className="rounded border border-slate-800 bg-slate-950/60 px-2 py-1 text-slate-400">
-                acc <b className="text-slate-100">{(result.model.test_accuracy * 100).toFixed(2)}%</b>
-              </span>
-              {typeof result.model.red_recall === "number" && (
-                <span className="rounded border border-slate-800 bg-slate-950/60 px-2 py-1 text-slate-400">
-                  red recall <b className="text-rose-300">{(result.model.red_recall * 100).toFixed(2)}%</b>
-                </span>
-              )}
               <span className="rounded border border-slate-800 bg-slate-950/60 px-2 py-1 text-slate-400">
                 inference <b className="text-slate-100">{result.latency_ms.toFixed(2)} ms</b>
               </span>
@@ -150,31 +145,52 @@ export default function ModelPanel({ data, isDemo }: { data: HelmetData; isDemo:
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_1.15fr]">
+      <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
         <div>
-          <p className={`${label} mb-2`}>Inputs · trained order and units</p>
+          <p className={`${label} mb-2`}>Inputs · {CHANNELS.length} channels, firmware keys, trained order</p>
           <div className="overflow-hidden rounded-lg border border-slate-800">
-            {INPUTS.map((input, i) => {
-              const v = values[i];
-              return (
-                <div
-                  key={input.key}
-                  className="flex items-center justify-between border-b border-slate-800/60 px-3 py-[6px] last:border-0"
-                >
-                  <span className="flex items-center gap-2">
-                    <span className="font-mono text-[10px] text-slate-600">{i}</span>
-                    <span className="font-mono text-[11px] uppercase tracking-wider text-slate-400">{input.label}</span>
-                    <span className="font-mono text-[10px] text-slate-600">{input.unit}</span>
-                  </span>
-                  <span className={`font-mono text-[11px] font-semibold tabular-nums ${v === null ? "text-slate-600" : "text-slate-100"}`}>
-                    {v === null ? "not published" : v}
-                  </span>
-                </div>
-              );
-            })}
+            <div className="flex items-center gap-2 border-b border-slate-800 bg-slate-950/50 px-3 py-1 font-mono text-[9px] uppercase tracking-[0.14em] text-slate-600">
+              <span className="w-4">#</span>
+              <span className="flex-1">channel</span>
+              <span className="w-10 text-right">unit</span>
+              <span className="w-28">component</span>
+              <span className="w-16 text-right">reading</span>
+            </div>
+            {parts.map((part) => (
+              <div key={part}>
+                <p className="border-b border-slate-800/60 bg-slate-950/40 px-3 py-[3px] font-mono text-[9px] uppercase tracking-[0.18em] text-teal-500/80">
+                  {part}
+                </p>
+                {CHANNELS.filter((c) => c.part === part).map((c) => {
+                  const v = values[c.index];
+                  return (
+                    <div
+                      key={c.key}
+                      className="flex items-center gap-2 border-b border-slate-800/50 px-3 py-[5px] last:border-0"
+                    >
+                      <span className="w-4 font-mono text-[10px] text-slate-600">{c.index}</span>
+                      <span className="flex-1 font-mono text-[11px] text-slate-300">{c.key}</span>
+                      <span className="w-10 text-right font-mono text-[10px] text-slate-600">{c.unit}</span>
+                      <span className="w-28 truncate text-[10px] text-slate-500" title={c.component}>
+                        {c.component}
+                      </span>
+                      <span
+                        className={`w-16 text-right font-mono text-[11px] font-semibold tabular-nums ${v === null ? "text-slate-600" : "text-slate-100"}`}
+                      >
+                        {v === null ? "—" : v}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
           </div>
+          <p className="mt-2 text-[10px] leading-snug text-slate-600">
+            Also in the payload but not model inputs:{" "}
+            {EXCLUDED.map((e) => `${e.key} (${e.reason})`).join(" · ")}
+          </p>
           {result?.model.dataset_note && (
-            <p className="mt-2 text-[11px] leading-snug text-amber-500/90">{result.model.dataset_note}</p>
+            <p className="mt-1 text-[11px] leading-snug text-amber-500/90">{result.model.dataset_note}</p>
           )}
         </div>
 
@@ -182,8 +198,8 @@ export default function ModelPanel({ data, isDemo }: { data: HelmetData; isDemo:
           <p className={`${label} mb-2`}>Model output · class probabilities</p>
           {state.kind === "waiting" && (
             <div className="rounded-lg border border-amber-900/60 bg-amber-950/30 p-3 text-[12px] leading-snug text-amber-200/90">
-              Waiting on {missing.join(" and ")}. The firmware publishes the other five readings, but not the two MPU6050
-              magnitudes yet, so the model has nothing to score. No value is invented here.
+              Waiting on {state.missing.join(", ")}. The model scores only when all {CHANNELS.length} channels are in the
+              payload; no value is invented here.
             </div>
           )}
           {state.kind === "loading" && (
@@ -237,11 +253,17 @@ export default function ModelPanel({ data, isDemo }: { data: HelmetData; isDemo:
                 </ul>
               )}
               <p className="pt-1 text-[11px] leading-snug text-slate-500">
-                Model verdict{" "}
-                <b className={winner?.text}>{winner?.label}</b>
+                Model verdict <b className={winner?.text}>{winner?.label}</b>
                 {isDemo ? " · demo readings" : " · live readings"}
-                {result.model.rows ? ` · trained on ${result.model.rows.toLocaleString()} rows, ${result.model.trained_on}` : ""}
+                {result.model.rows ? ` · ${result.model.rows.toLocaleString()} rows, ${result.model.trained_on}` : ""}
               </p>
+              {card.best_classical && (
+                <p className="text-[10px] leading-snug text-slate-600">
+                  Best classical model in the comparison: {card.best_classical.name}{" "}
+                  {(card.best_classical.test_accuracy * 100).toFixed(2)}% accuracy,{" "}
+                  {(card.best_classical.red_recall * 100).toFixed(2)}% red recall.
+                </p>
+              )}
             </div>
           )}
         </div>
