@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import TrendChart from "@/components/TrendChart";
 import DemoBar from "@/components/DemoBar";
+import ModelPanel from "@/components/ModelPanel";
 import { useHelmetData } from "@/lib/useHelmetData";
 import { evaluate, reasonText, countLimits, limitLabel, type Band, type ChannelKey, type Evaluation } from "@/lib/rules";
 import {
@@ -257,6 +258,8 @@ export default function Home() {
           </div>
         </div>
       </section>
+
+      <ModelPanel data={data} isDemo={isDemo} />
 
       <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="grid grid-cols-2 content-start gap-4 md:grid-cols-3 lg:col-span-2">

@@ -16,6 +16,11 @@ export type HelmetData = {
   noise: number;
   fall: boolean;
   worn: boolean;
+  // Raw MPU6050 magnitudes. The rule engine scores `fall` from the sketch's own decision;
+  // these two exist because the trained model takes them as inputs, and the firmware
+  // publishes them alongside the ten scored channels.
+  acc_mag?: number;
+  gyro_mag?: number;
   // the device also publishes its own flags; they are shown as a secondary note only
   danger?: boolean;
   reasons?: string;
