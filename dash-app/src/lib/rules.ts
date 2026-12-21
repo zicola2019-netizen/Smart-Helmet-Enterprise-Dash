@@ -234,10 +234,18 @@ export type ChannelResult = {
   rawBand: Band;
   // true when the channel is not monitored (helmet not worn)
   paused: boolean;
+  // false when the device did not publish this channel at all this cycle.
+  // A missing channel has no reading: it is not a zero, so it is never scored.
+  present: boolean;
   value: string | number;
   message: string;
   messageAr: string;
 };
+
+// Which of the ten channels the device actually published in this snapshot.
+// Omitted keys count as present, so the demo scenarios and the 3D page keep
+// evaluating a complete payload.
+export type PresentMap = Partial<Record<ChannelKey, boolean>>;
 
 // While the helmet is off, the sensors on it are measuring a helmet lying on a bench,
 // not a worker, so every channel except "worn" is paused: no alert, no score.
@@ -251,13 +259,17 @@ export type Evaluation = {
   dangers: ChannelResult[];
   warnings: ChannelResult[];
   pausedResults: ChannelResult[];
+  missingResults: ChannelResult[];
+  // how many of the ten channels this snapshot actually carries
+  reporting: number;
+  isPartial: boolean;
   worst: ChannelResult | null;
   level: Band;
   score: number;
   isPaused: boolean;
 };
 
-export function evaluate(d: HelmetData): Evaluation {
+export function evaluate(d: HelmetData, present?: PresentMap): Evaluation {
   const isPaused = d.worn === false;
 
   const results: ChannelResult[] = CHANNELS.map((channel) => {
@@ -268,6 +280,7 @@ export function evaluate(d: HelmetData): Evaluation {
       band: paused ? "ok" : rawBand,
       rawBand,
       paused,
+      present: present ? present[channel.key] !== false : true,
       value: channel.value(d),
       message: channel.message(d),
       messageAr: channel.messageAr(d),
@@ -275,7 +288,10 @@ export function evaluate(d: HelmetData): Evaluation {
   });
 
   const pausedResults = results.filter((r) => r.paused);
-  const active = results.filter((r) => r.band !== "ok");
+  const missingResults = results.filter((r) => !r.present);
+  // A channel with no reading is not evidence either way: it never enters the
+  // out-of-limits count, the worst-channel field or the score.
+  const active = results.filter((r) => r.present && r.band !== "ok");
   const dangers = active.filter((r) => r.band === "danger");
   const warnings = active.filter((r) => r.band === "warning");
   // CHANNELS is already in precedence order, so the first danger wins, then the first warning.
@@ -297,6 +313,9 @@ export function evaluate(d: HelmetData): Evaluation {
     dangers,
     warnings,
     pausedResults,
+    missingResults,
+    reporting: results.length - missingResults.length,
+    isPartial: missingResults.length > 0,
     worst,
     level,
     score: Math.max(0, Math.min(100, score)),

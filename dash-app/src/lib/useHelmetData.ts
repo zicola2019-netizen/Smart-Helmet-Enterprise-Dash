@@ -3,19 +3,44 @@
 import { useCallback, useEffect, useState } from "react";
 import { db } from "@/app/firebase";
 import { ref, onValue } from "firebase/database";
-import type { HelmetData } from "@/lib/rules";
+import type { HelmetData, ChannelKey, PresentMap } from "@/lib/rules";
 import { DEMO_EVENT, DEMO_KEY, EMPTY_DATA, scenarioData, type Scenario } from "@/lib/demo";
 
-const REPORTED_FIELDS = [
-  "temperature", "humidity", "gas", "heart_rate", "spo2",
-  "distance", "light", "noise", "fall", "worn",
-] as const;
+// The firmware's own key for each scored channel. A key the device does not
+// publish is a channel with no reading, never a zero.
+const REPORTED_FIELDS: { field: keyof HelmetData; channel: ChannelKey }[] = [
+  { field: "temperature", channel: "temperature" },
+  { field: "humidity", channel: "humidity" },
+  { field: "gas", channel: "gas" },
+  { field: "heart_rate", channel: "heart" },
+  { field: "spo2", channel: "spo2" },
+  { field: "distance", channel: "distance" },
+  { field: "light", channel: "light" },
+  { field: "noise", channel: "noise" },
+  { field: "fall", channel: "fall" },
+  { field: "worn", channel: "worn" },
+];
+
+// Nothing is known before the first snapshot, so nothing renders as a reading.
+const NOTHING_PRESENT: PresentMap = {
+  temperature: false,
+  humidity: false,
+  gas: false,
+  heart: false,
+  spo2: false,
+  distance: false,
+  light: false,
+  noise: false,
+  fall: false,
+  worn: false,
+};
 
 export function useHelmetData() {
   const [live, setLive] = useState<HelmetData>(EMPTY_DATA);
   const [scenario, setScenarioState] = useState<Scenario>("live");
   const [updated, setUpdated] = useState<Date | null>(null);
   const [reported, setReported] = useState(0);
+  const [present, setPresent] = useState<PresentMap>(NOTHING_PRESENT);
 
   useEffect(() => {
     const unsub = onValue(ref(db, "helmet_data"), (snap) => {
@@ -23,10 +48,16 @@ export function useHelmetData() {
       if (val) {
         setLive({ ...EMPTY_DATA, ...val });
         setUpdated(new Date());
-        // how many of the ten channels the device actually published this cycle
-        setReported(
-          REPORTED_FIELDS.filter((k) => val[k] !== undefined && val[k] !== null).length
-        );
+        // which of the ten channels this snapshot actually carries
+        const nextPresent: PresentMap = {};
+        let count = 0;
+        for (const { field, channel } of REPORTED_FIELDS) {
+          const has = val[field] !== undefined && val[field] !== null;
+          nextPresent[channel] = has;
+          if (has) count += 1;
+        }
+        setPresent(nextPresent);
+        setReported(count);
       }
     });
     return () => unsub();
@@ -69,5 +100,14 @@ export function useHelmetData() {
   const isDemo = scenario !== "live" && demoData !== null;
   const data: HelmetData = isDemo ? { ...EMPTY_DATA, ...demoData } : live;
 
-  return { data, isDemo, scenario, setScenario, updated, reported: isDemo ? 10 : reported };
+  return {
+    data,
+    isDemo,
+    scenario,
+    setScenario,
+    updated,
+    reported: isDemo ? 10 : reported,
+    // demo scenarios carry all ten channels; live carries only what the device sent
+    present: isDemo ? undefined : present,
+  };
 }

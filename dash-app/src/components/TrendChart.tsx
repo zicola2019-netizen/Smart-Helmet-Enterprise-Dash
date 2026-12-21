@@ -3,14 +3,24 @@
 // Samples are recorded in the browser every few seconds and kept in localStorage,
 // so the chart shows real readings collected while the dashboard is open.
 // There is no server-side history: Firebase only stores the current helmet_data snapshot.
+// Two rules keep this panel honest: a channel the device does not publish is stored as
+// null (never as zero), and samples older than KEEP_MS are dropped, so a session from
+// last week can never be read as a live trend.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Activity } from "@/components/icons";
 
-type Sample = { t: number; spo2: number; heart: number; gas: number; temp: number };
+type Sample = {
+  t: number;
+  spo2: number | null;
+  heart: number | null;
+  gas: number | null;
+  temp: number | null;
+};
 
 const STORE_KEY = "helmet-trend-v1";
 const MAX_SAMPLES = 120;
 const SAMPLE_MS = 5000;
+const KEEP_MS = 15 * 60 * 1000;
 
 const METRICS = [
   { key: "spo2", label: "SpO₂", unit: "%", color: "#fb7185", min: 85, max: 100 },
@@ -21,15 +31,25 @@ const METRICS = [
 
 type MetricKey = (typeof METRICS)[number]["key"];
 
+const isNum = (v: unknown): v is number => typeof v === "number" && isFinite(v);
+
 function loadSamples(): Sample[] {
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (s) => s && typeof s.t === "number" && typeof s.spo2 === "number"
-    ).slice(-MAX_SAMPLES);
+    const cutoff = Date.now() - KEEP_MS;
+    return parsed
+      .filter((s) => s && isNum(s.t) && s.t >= cutoff)
+      .map((s) => ({
+        t: s.t as number,
+        spo2: isNum(s.spo2) ? s.spo2 : null,
+        heart: isNum(s.heart) ? s.heart : null,
+        gas: isNum(s.gas) ? s.gas : null,
+        temp: isNum(s.temp) ? s.temp : null,
+      }))
+      .slice(-MAX_SAMPLES);
   } catch {
     return [];
   }
@@ -41,17 +61,22 @@ export default function TrendChart({
   gas,
   temp,
 }: {
-  spo2: number;
-  heart: number;
-  gas: number;
-  temp: number;
+  spo2: number | null;
+  heart: number | null;
+  gas: number | null;
+  temp: number | null;
 }) {
   const [samples, setSamples] = useState<Sample[]>([]);
   const [metric, setMetric] = useState<MetricKey>("spo2");
-  const latest = useRef({ spo2, heart, gas, temp });
+  const latest = useRef<{ spo2: number | null; heart: number | null; gas: number | null; temp: number | null }>({
+    spo2,
+    heart,
+    gas,
+    temp,
+  });
   latest.current = { spo2, heart, gas, temp };
 
-  // restore whatever this browser already recorded
+  // restore whatever this browser recorded recently; older sessions are dropped
   useEffect(() => {
     setSamples(loadSamples());
   }, []);
@@ -60,11 +85,8 @@ export default function TrendChart({
   useEffect(() => {
     const push = () => {
       const v = latest.current;
-      if (!v.spo2 && !v.heart) return; // no live data yet
-      const next = [
-        ...loadSamples(),
-        { t: Date.now(), spo2: v.spo2, heart: v.heart, gas: v.gas, temp: v.temp },
-      ].slice(-MAX_SAMPLES);
+      if (v.spo2 === null && v.heart === null && v.gas === null && v.temp === null) return; // no live data yet
+      const next = [...loadSamples(), { t: Date.now(), ...v }].slice(-MAX_SAMPLES);
       try {
         localStorage.setItem(STORE_KEY, JSON.stringify(next));
       } catch {
@@ -79,6 +101,16 @@ export default function TrendChart({
 
   const active = METRICS.find((m) => m.key === metric)!;
 
+  // Only the points that actually carry this metric. A channel the device never
+  // sent leaves no line at all instead of a flat zero.
+  const series = useMemo(
+    () =>
+      samples
+        .filter((s) => isNum(s[metric]))
+        .map((s) => ({ t: s.t, v: s[metric] as number })),
+    [samples, metric]
+  );
+
   const chart = useMemo(() => {
     const w = 640;
     const h = 190;
@@ -86,7 +118,7 @@ export default function TrendChart({
     const padR = 14;
     const padT = 14;
     const padB = 22;
-    const values = samples.map((s) => Number(s[metric]) || 0);
+    const values = series.map((p) => p.v);
     if (values.length === 0) return null;
 
     let lo = active.min || Math.min(...values);
@@ -130,11 +162,12 @@ export default function TrendChart({
           ].map((t) => ({ ...t, y: y(t.v) }))
         : [];
 
-    return { w, h, padL, padR, padB, lo, hi, pts, line, area, grid, values, thresholds };
-  }, [samples, metric, active]);
+    const spanMin = n > 1 ? Math.round((series[n - 1].t - series[0].t) / 60000) : 0;
+
+    return { w, h, padL, padR, padB, lo, hi, pts, line, area, grid, values, thresholds, spanMin, count: n };
+  }, [series, metric, active]);
 
   const current = chart ? chart.values[chart.values.length - 1] : 0;
-  const spanMin = samples.length > 1 ? Math.round((samples[samples.length - 1].t - samples[0].t) / 60000) : 0;
 
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
@@ -144,8 +177,9 @@ export default function TrendChart({
             <Activity className="h-3.5 w-3.5" /> Recent Readings Trend
           </p>
           <p className="mt-1 text-[11px] text-slate-500">
-            Live samples recorded in this browser every {SAMPLE_MS / 1000}s
-            {samples.length > 1 ? ` · ${samples.length} points · last ${spanMin || "<1"} min` : ""}
+            Live samples recorded in this browser every {SAMPLE_MS / 1000}s, kept for the last{" "}
+            {KEEP_MS / 60000} min
+            {chart ? ` · ${chart.count} points · last ${chart.spanMin || "<1"} min` : ""}
           </p>
         </div>
         <div className="flex flex-wrap gap-1">
@@ -222,7 +256,9 @@ export default function TrendChart({
         </div>
       ) : (
         <p className="py-12 text-center text-xs text-slate-500">
-          Collecting readings… the chart fills in as live data arrives.
+          {samples.length === 0
+            ? "Collecting readings… the chart fills in as live data arrives."
+            : `No ${active.label} reading in the last ${KEEP_MS / 60000} min — the helmet is not sending this channel.`}
         </p>
       )}
     </div>
