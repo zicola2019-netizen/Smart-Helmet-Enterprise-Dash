@@ -17,10 +17,12 @@ type Sample = {
   temp: number | null;
 };
 
-const STORE_KEY = "helmet-trend-v1";
+const STORE_KEY = "helmet-trend-v2";
 // Demo scenarios are simulated readings. They get their own store so a simulated
 // point can never be restored into the live trend as if the helmet had sent it.
-const DEMO_STORE_KEY = "helmet-trend-demo-v1";
+// v2 also retires the v1 series, where demo points from older builds could still
+// be sitting in a browser that has toggled a scenario.
+const DEMO_STORE_KEY = "helmet-trend-demo-v2";
 const MAX_SAMPLES = 120;
 const SAMPLE_MS = 5000;
 const KEEP_MS = 15 * 60 * 1000;
