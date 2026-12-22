@@ -111,12 +111,17 @@ export default function DeviceAiCard({
   level,
   score,
   isDemo,
+  partial,
+  reporting,
 }: {
   data: HelmetData;
   updated: Date | null;
   level: Band;
   score: number;
   isDemo: boolean;
+  // some of the ten channels carry no reading, so the rule engine has no full verdict
+  partial: boolean;
+  reporting: number;
 }) {
   const live = readDeviceAi(data);
   const preview = usePreview();
@@ -296,8 +301,10 @@ export default function DeviceAiCard({
             <div>
               <p className={label}>Dashboard rule engine</p>
               <p className="mt-1 flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-                <span className={`rounded border px-1.5 py-0.5 ${ruleChip}`}>{level === "ok" ? "Normal" : level}</span>
-                <span className="text-slate-500">score {score}</span>
+                <span className={`rounded border px-1.5 py-0.5 ${partial ? "border-amber-900/70 bg-amber-950/50 text-amber-300" : ruleChip}`}>
+                  {partial ? "Partial" : level === "ok" ? "Normal" : level}
+                </span>
+                <span className="text-slate-500">{partial ? `${reporting}/10 channels` : `score ${score}`}</span>
               </p>
             </div>
             <div>

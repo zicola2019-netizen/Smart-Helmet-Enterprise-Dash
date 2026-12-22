@@ -4,7 +4,7 @@
 // accuracy on the held-out test split and how long inference took. Nothing here is a
 // placeholder: the numbers come back from the exported artifact on every reading.
 import { useEffect, useRef, useState } from "react";
-import type { HelmetData } from "@/lib/rules";
+import type { ChannelKey, HelmetData, PresentMap } from "@/lib/rules";
 import card from "@/lib/model/model-card.json";
 
 type Probabilities = { green: number; yellow: number; red: number };
@@ -55,11 +55,27 @@ function readValue(data: HelmetData, key: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-export default function ModelPanel({ data, isDemo }: { data: HelmetData; isDemo: boolean }) {
+// The model reads firmware keys; the presence map is keyed by the dashboard's channel names.
+const MODEL_KEY_TO_CHANNEL: Record<string, ChannelKey> = { heart_rate: "heart" };
+
+export default function ModelPanel({
+  data,
+  isDemo,
+  present,
+}: {
+  data: HelmetData;
+  isDemo: boolean;
+  present?: PresentMap;
+}) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const abortRef = useRef<AbortController | null>(null);
 
-  const values = CHANNELS.map((c) => readValue(data, c.key));
+  // A key the device did not publish has no reading: it is null here, never a zero.
+  const values = CHANNELS.map((c) => {
+    const channel = MODEL_KEY_TO_CHANNEL[c.key] ?? (c.key as ChannelKey);
+    if (present && present[channel] === false) return null;
+    return readValue(data, c.key);
+  });
   const missing = CHANNELS.filter((_, i) => values[i] === null).map((c) => c.key);
   const signature = values.join("|");
 
@@ -175,9 +191,9 @@ export default function ModelPanel({ data, isDemo }: { data: HelmetData; isDemo:
                         {c.component}
                       </span>
                       <span
-                        className={`w-16 text-right font-mono text-[11px] font-semibold tabular-nums ${v === null ? "text-slate-600" : "text-slate-100"}`}
+                        className={`w-16 text-right font-mono text-[11px] font-semibold tabular-nums ${v === null ? "text-slate-500" : "text-slate-100"}`}
                       >
-                        {v === null ? "—" : v}
+                        {v === null ? "NO DATA" : v}
                       </span>
                     </div>
                   );
@@ -189,8 +205,8 @@ export default function ModelPanel({ data, isDemo }: { data: HelmetData; isDemo:
             Also in the payload but not model inputs:{" "}
             {EXCLUDED.map((e) => `${e.key} (${e.reason})`).join(" · ")}
           </p>
-          {result?.model.dataset_note && (
-            <p className="mt-1 text-[11px] leading-snug text-amber-500/90">{result.model.dataset_note}</p>
+          {card.dataset_note && (
+            <p className="mt-1 text-[11px] leading-snug text-amber-500/90">{card.dataset_note}</p>
           )}
         </div>
 
@@ -198,8 +214,10 @@ export default function ModelPanel({ data, isDemo }: { data: HelmetData; isDemo:
           <p className={`${label} mb-2`}>Model output · class probabilities</p>
           {state.kind === "waiting" && (
             <div className="rounded-lg border border-amber-900/60 bg-amber-950/30 p-3 text-[12px] leading-snug text-amber-200/90">
-              Waiting on {state.missing.join(", ")}. The model scores only when all {CHANNELS.length} channels are in the
-              payload; no value is invented here.
+              <p className="mb-1 font-semibold uppercase tracking-wider text-amber-300">Not enough data</p>
+              No reading from {state.missing.length} of {CHANNELS.length} inputs ({state.missing.join(", ")}). The model
+              scores only when all {CHANNELS.length} channels are in the payload, so there is no verdict here and no value
+              is invented.
             </div>
           )}
           {state.kind === "loading" && (

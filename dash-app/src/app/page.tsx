@@ -295,8 +295,16 @@ export default function Home() {
         </div>
       </section>
 
-      <ModelPanel data={data} isDemo={isDemo} />
-      <DeviceAiCard data={data} updated={updated} level={ev.level} score={ev.score} isDemo={isDemo} />
+      <ModelPanel data={data} isDemo={isDemo} present={present} />
+      <DeviceAiCard
+        data={data}
+        updated={updated}
+        level={ev.level}
+        score={ev.score}
+        isDemo={isDemo}
+        partial={partial}
+        reporting={ev.reporting}
+      />
 
       <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="grid grid-cols-2 content-start gap-4 md:grid-cols-3 lg:col-span-2">
