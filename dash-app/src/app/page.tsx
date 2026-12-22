@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import TrendChart from "@/components/TrendChart";
 import DemoBar from "@/components/DemoBar";
 import ModelPanel from "@/components/ModelPanel";
@@ -40,6 +40,31 @@ const bandPanel = (b: Band) =>
     : "border-emerald-900/50 bg-gradient-to-br from-emerald-950/40 via-slate-900 to-slate-950";
 const bandDot = (b: Band) => (b === "danger" ? "bg-rose-500" : b === "warning" ? "bg-amber-400" : "bg-emerald-500/70");
 
+// The payload carries no timestamp from the board, so the only time we can honestly
+// report is when this browser received the newest snapshot. Past this age the page
+// stops calling itself live and says how old the last reading is.
+const STALE_MS = 60_000;
+
+function ageText(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${String(m % 60).padStart(2, "0")}m ago`;
+}
+
+// Ticks after mount only, so the prerendered HTML never bakes in a clock reading.
+function useNow(intervalMs = 15000) {
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
+
 export default function Home() {
   const { data, isDemo, scenario, setScenario, updated, reported, present } = useHelmetData();
   const ev: Evaluation = useMemo(() => evaluate(data, present), [data, present]);
@@ -63,6 +88,12 @@ export default function Home() {
   const missingList = missing.map((r) => r.channel.label).join(", ");
   const partialPanel =
     "border-amber-900/60 bg-gradient-to-br from-amber-950/40 via-slate-900 to-slate-950";
+
+  // How old the newest snapshot is, measured from when this browser received it.
+  const now = useNow();
+  const ageMs = now !== null && updated ? now - updated.getTime() : null;
+  const stale = !isDemo && ageMs !== null && ageMs > STALE_MS;
+  const ageLabel = ageMs !== null ? ageText(ageMs) : "";
 
   const phoneNumber = "201283605279";
   const locationLink = "https://maps.google.com/?q=30.0444,31.2357";
@@ -107,10 +138,19 @@ export default function Home() {
                 Demo · simulated
               </span>
             )}
-            <span className="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-slate-400">
-              <span className={`h-1.5 w-1.5 rounded-full ${isDemo ? "bg-amber-400" : ev.level === "ok" ? "bg-emerald-400" : "animate-pulse bg-rose-400"}`} />
-              {isDemo ? "DEMO" : ev.level === "ok" ? "Live" : "Alert"} · {isDemo ? "no device data" : "Firebase"}
-              {updated && !isDemo ? ` · ${updated.toLocaleTimeString()}` : ""}
+            <span
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-medium ${
+                stale
+                  ? "border-amber-900/70 bg-amber-950/40 text-amber-200"
+                  : "border-slate-800 bg-slate-900 text-slate-400"
+              }`}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${isDemo ? "bg-amber-400" : stale ? "bg-amber-400" : ev.level === "ok" ? "bg-emerald-400" : "animate-pulse bg-rose-400"}`} />
+              {isDemo
+                ? "DEMO · no device data"
+                : stale
+                ? `Stale · last reading received ${ageLabel}`
+                : `${ev.level === "ok" ? "Live" : "Alert"} · Firebase${updated ? ` · received ${updated.toLocaleTimeString()}` : ""}`}
             </span>
             <a href="/simulator" className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100">
               Open sensor simulator
@@ -143,7 +183,7 @@ export default function Home() {
           <span className="px-3 py-2">Helmet <b className={`ml-1 ${!byKey.worn?.present ? "text-slate-400" : byKey.worn?.band === "ok" ? "text-emerald-400" : "text-rose-400"}`}>{!byKey.worn?.present ? "NO DATA" : data.worn ? "WORN" : "OFF"}</b></span>
           <span className="px-3 py-2">Fall <b className={`ml-1 ${!byKey.fall?.present ? "text-slate-400" : byKey.fall?.band === "ok" ? "text-emerald-400" : "text-rose-400"}`}>{!byKey.fall?.present ? "NO DATA" : data.fall ? "DETECTED" : "SECURE"}</b></span>
           <span className="ml-auto flex items-center gap-2 px-3 py-2">
-            <span className={`h-1.5 w-1.5 rounded-full ${isDemo ? "bg-amber-400" : ev.level === "ok" ? "bg-emerald-400" : "animate-pulse bg-rose-400"}`} />
+            <span className={`h-1.5 w-1.5 rounded-full ${isDemo ? "bg-amber-400" : stale ? "bg-amber-400" : ev.level === "ok" ? "bg-emerald-400" : "animate-pulse bg-rose-400"}`} />
             {isDemo ? "DEMO · simulated" : "Firebase · helmet_data"}
           </span>
         </div>
@@ -189,11 +229,15 @@ export default function Home() {
               <span>Normal</span>
             </div>
 
-            <p className="mt-5 flex items-center gap-2 text-xs text-slate-500">
-              <span className={`h-1.5 w-1.5 rounded-full ${isDemo ? "bg-amber-400" : ev.level === "ok" ? "bg-emerald-400" : "bg-rose-400"}`} />
+            <p className={`mt-5 flex items-center gap-2 text-xs ${stale ? "text-amber-300" : "text-slate-500"}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${isDemo ? "bg-amber-400" : stale ? "bg-amber-400" : ev.level === "ok" ? "bg-emerald-400" : "bg-rose-400"}`} />
               {isDemo
                 ? `Simulated scenario · ${scenario} · not device data`
-                : `Live readings from the helmet · ${updated ? updated.toLocaleTimeString() : "connecting"}`}
+                : !updated
+                ? "Connecting to Firebase…"
+                : stale
+                ? `No new reading from the helmet · last reading received ${ageLabel} (${updated.toLocaleTimeString()})`
+                : `Live readings from the helmet · received ${updated.toLocaleTimeString()}`}
             </p>
             {partial && (
               <p className="mt-1.5 text-xs text-amber-200/90">
