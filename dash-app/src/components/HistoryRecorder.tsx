@@ -31,6 +31,7 @@ export default function HistoryRecorder({
   const dataRef = useRef(data);
   const changedRef = useRef(changedAt);
   const sessionRef = useRef(session);
+  const mountedAt = useRef<number>(0);
   const lastKey = useRef<string>("");
   const lastUptime = useRef<number | null>(null);
   const workerKey = session ? session.workerId : UNASSIGNED;
@@ -52,6 +53,7 @@ export default function HistoryRecorder({
   }, [workerKey]);
 
   useEffect(() => {
+    if (!mountedAt.current) mountedAt.current = Date.now();
     const tick = async () => {
       const d = dataRef.current;
       const changed = changedRef.current;
@@ -66,6 +68,13 @@ export default function HistoryRecorder({
         return;
       }
       if (!changed) return;
+      // A snapshot that arrived with the page load is the stored value, not a new
+      // reading. Only a payload that changed after this page opened is evidence that
+      // the board is alive, so a frozen board can never be archived as if it were now.
+      if (changed.getTime() <= mountedAt.current + 500) {
+        setStatus({ kind: "skip", text: "Not archiving: the stored snapshot has not changed since this page opened" });
+        return;
+      }
       const ageMs = Date.now() - changed.getTime();
       if (ageMs > 120000) {
         setStatus({

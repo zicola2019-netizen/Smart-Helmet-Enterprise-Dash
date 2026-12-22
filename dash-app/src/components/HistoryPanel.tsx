@@ -36,6 +36,17 @@ const fmtTick = (t: number, range: RangeKey) => {
   return `${d.getDate()} ${d.toLocaleString("en-GB", { month: "short" })}`;
 };
 
+// A readable axis: 1, 2, 2.5 or 5 times a power of ten, so the labels are round
+// numbers instead of whatever the data happened to produce.
+function niceStep(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 1;
+  const exp = Math.floor(Math.log10(raw));
+  const base = Math.pow(10, exp);
+  const n = raw / base;
+  const mult = n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10;
+  return mult * base;
+}
+
 const fmtStamp = (t: number) =>
   new Date(t).toLocaleString("en-GB", {
     day: "2-digit",
@@ -101,11 +112,11 @@ export default function HistoryPanel({
   const chart = useMemo(() => {
     if (series.length === 0) return null;
     const values = series.map((s) => s.v);
-    let lo = Math.min(signal.domain[0], ...values);
-    let hi = Math.max(signal.domain[1], ...values);
-    const span = hi - lo || 1;
-    lo -= span * 0.06;
-    hi += span * 0.06;
+    const rawLo = Math.min(signal.domain[0], ...values);
+    const rawHi = Math.max(signal.domain[1], ...values);
+    const step = niceStep((rawHi - rawLo) / 4);
+    const lo = Math.floor(rawLo / step) * step;
+    const hi = Math.ceil(rawHi / step) * step;
     const t0 = series[0].t;
     const t1 = series[series.length - 1].t;
     const x = (t: number) => PL + ((t - t0) / Math.max(1, t1 - t0)) * (W - PL - PR);
@@ -139,7 +150,8 @@ export default function HistoryPanel({
     }
     if (imp.length) importedRuns.push(imp);
 
-    const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => lo + (hi - lo) * f);
+    const yTicks: number[] = [];
+    for (let v = lo; v <= hi + step * 0.001; v += step) yTicks.push(Math.round(v * 1000) / 1000);
     const xTicks = [0, 0.5, 1].map((f) => t0 + (t1 - t0) * f);
 
     const bands = signal.bands
@@ -278,7 +290,7 @@ export default function HistoryPanel({
                   width={W - PL - PR}
                   height={b.height}
                   fill={b.level === "danger" ? "#f43f5e" : "#f59e0b"}
-                  opacity={0.12}
+                  opacity={0.08}
                 />
               ))}
 
