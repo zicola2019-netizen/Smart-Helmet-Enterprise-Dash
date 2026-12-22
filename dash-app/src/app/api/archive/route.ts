@@ -66,7 +66,7 @@ function addToRollup(cur: unknown, sample: Record<string, unknown>): Rollup {
   return node;
 }
 
-async function archive() {
+async function archive(dry: boolean) {
   try {
     const live = (await readJson("helmet_data")) as Record<string, unknown> | null;
     if (!live) return NextResponse.json({ archived: false, reason: "helmet_data is empty" });
@@ -113,6 +113,10 @@ async function archive() {
       }
     }
 
+    if (dry) {
+      return NextResponse.json({ archived: false, dry_run: true, would_archive: sample, worker });
+    }
+
     await putJson(`${base}/raw/${dk}/${minuteKey(t)}`, sample);
     const hour = (await readJson(`${base}/hour/${dk}/${hourKey(t)}`).catch(() => null)) as Rollup | null;
     await putJson(`${base}/hour/${dk}/${hourKey(t)}`, addToRollup(hour, sample));
@@ -137,10 +141,12 @@ async function archive() {
   }
 }
 
-export async function GET() {
-  return archive();
+export async function GET(request: Request) {
+  const dry = new URL(request.url).searchParams.has("dry");
+  return archive(dry);
 }
 
-export async function POST() {
-  return archive();
+export async function POST(request: Request) {
+  const dry = new URL(request.url).searchParams.has("dry");
+  return archive(dry);
 }
