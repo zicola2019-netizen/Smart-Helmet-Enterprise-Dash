@@ -47,7 +47,7 @@ export function useWorkers() {
   }, []);
 
   useEffect(() => {
-    const unsub = onValue(ref(db, "helmet_sessions/active"), (snap) => {
+    const unsub = onValue(ref(db, "helmet_workers/_session"), (snap) => {
       const val = snap.val() as { workerId?: string; name?: string; startedAt?: number } | null;
       if (!val || !val.workerId || !val.startedAt) {
         setSession(null);
@@ -59,7 +59,7 @@ export function useWorkers() {
   }, []);
 
   const startSession = useCallback(async (worker: Worker) => {
-    await set(ref(db, "helmet_sessions/active"), {
+    await set(ref(db, "helmet_workers/_session"), {
       workerId: worker.id,
       name: workerLabel(worker),
       startedAt: Date.now(),
@@ -67,7 +67,7 @@ export function useWorkers() {
   }, []);
 
   const endSession = useCallback(async () => {
-    await remove(ref(db, "helmet_sessions/active"));
+    await remove(ref(db, "helmet_workers/_session"));
   }, []);
 
   const renameWorker = useCallback(async (id: string, name: string) => {

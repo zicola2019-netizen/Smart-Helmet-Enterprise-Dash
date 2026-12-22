@@ -73,7 +73,7 @@ async function archive() {
     if (live.sim) return NextResponse.json({ archived: false, reason: "payload is from the bench simulator" });
 
     const t = Date.now();
-    const session = (await readJson("helmet_sessions/active").catch(() => null)) as
+    const session = (await readJson("helmet_workers/_session").catch(() => null)) as
       | { workerId?: string; name?: string; startedAt?: number }
       | null;
     const worker = session?.workerId ?? UNASSIGNED;
