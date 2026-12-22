@@ -117,8 +117,12 @@ export default function HistoryPanel({
     const step = niceStep((rawHi - rawLo) / 4);
     const lo = Math.floor(rawLo / step) * step;
     const hi = Math.ceil(rawHi / step) * step;
-    const t0 = series[0].t;
-    const t1 = series[series.length - 1].t;
+    // With a single stored point the data has no width, so the axis uses the whole
+    // range instead: the point then sits where it belongs in that window instead of
+    // stretching to fill it.
+    const rangeMs = RANGES.find((r) => r.key === range)?.ms ?? 86400e3;
+    const t0 = series.length > 1 ? series[0].t : Date.now() - rangeMs;
+    const t1 = series.length > 1 ? series[series.length - 1].t : Date.now();
     const x = (t: number) => PL + ((t - t0) / Math.max(1, t1 - t0)) * (W - PL - PR);
     const y = (v: number) => PT + (1 - (v - lo) / (hi - lo)) * (H - PT - PB);
     const clampY = (v: number) => Math.max(PT, Math.min(H - PB, y(v)));
