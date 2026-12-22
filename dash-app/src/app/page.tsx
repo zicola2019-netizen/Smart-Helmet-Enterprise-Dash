@@ -1,27 +1,56 @@
 "use client";
+// Worker Safety Platform - the live dashboard for the helmet Mina actually wired.
+//
+// Eight signals from four parts (DHT22, MQ-135, MPU6050, MAX30102). The three channels
+// the board does not have - distance, light, noise - are not on this page at all.
+// Heart rate and SpO2 are the only signals that genuinely come and go, because the
+// MAX30102 only reports while a finger is on it, and the card says so in plain words.
+//
+// The person is the identity, not the board: one helmet, five people taking turns.
+// The live readings are always the same board; the worker selector decides whose
+// history is on screen and whose session is recording.
 import { useEffect, useMemo, useState } from "react";
-import TrendChart from "@/components/TrendChart";
 import DemoBar from "@/components/DemoBar";
 import ModelPanel from "@/components/ModelPanel";
 import DeviceAiCard from "@/components/DeviceAiCard";
+import WorkerBar from "@/components/WorkerBar";
+import HistoryPanel from "@/components/HistoryPanel";
+import HistoryRecorder from "@/components/HistoryRecorder";
 import { useHelmetData } from "@/lib/useHelmetData";
-import { evaluate, reasonText, countLimits, limitLabel, type Band, type ChannelKey, type Evaluation } from "@/lib/rules";
+import { useWorkers, workerLabel } from "@/lib/useWorkers";
 import {
-  HardHat, Thermometer, Droplet, Wind, Heart, Activity, Ruler, Sun, Volume,
-  ShieldAlert, MapPin, Sparkles, AlertTriangle, CheckCircle, MessageCircle,
+  evaluate,
+  reasonText,
+  countLimits,
+  limitLabel,
+  HARDWARE_NOTES,
+  type Band,
+  type SignalKey,
+  type Evaluation,
+} from "@/lib/rules";
+import {
+  HardHat,
+  Thermometer,
+  Droplet,
+  Wind,
+  Heart,
+  Activity,
+  ShieldAlert,
+  Sparkles,
+  AlertTriangle,
+  CheckCircle,
+  MessageCircle,
 } from "@/components/icons";
 
-const ICONS: Record<ChannelKey, (p: { className?: string }) => any> = {
-  fall: ShieldAlert,
-  worn: HardHat,
-  gas: Wind,
-  spo2: Activity,
-  heart: Heart,
+const ICONS: Record<SignalKey, (p: { className?: string }) => React.ReactElement> = {
   temperature: Thermometer,
-  distance: Ruler,
-  noise: Volume,
-  light: Sun,
   humidity: Droplet,
+  gas: Wind,
+  heart: Heart,
+  spo2: Activity,
+  acc: Activity,
+  gyro: Wind,
+  fall: ShieldAlert,
 };
 
 const bandText = (b: Band) =>
@@ -38,12 +67,10 @@ const bandPanel = (b: Band) =>
     : b === "warning"
     ? "border-amber-900/60 bg-gradient-to-br from-amber-950/50 via-slate-900 to-slate-950"
     : "border-emerald-900/50 bg-gradient-to-br from-emerald-950/40 via-slate-900 to-slate-950";
-const bandDot = (b: Band) => (b === "danger" ? "bg-rose-500" : b === "warning" ? "bg-amber-400" : "bg-emerald-500/70");
+const bandDot = (b: Band) =>
+  b === "danger" ? "bg-rose-500" : b === "warning" ? "bg-amber-400" : "bg-emerald-500/70";
 
-// The payload carries no timestamp from the board, so the only time we can honestly
-// report is when this browser received the newest snapshot. Past this age the page
-// stops calling itself live and says how old the last reading is.
-const STALE_MS = 60_000;
+const STALE_MS = 90_000;
 
 function ageText(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -54,7 +81,6 @@ function ageText(ms: number): string {
   return `${h}h ${String(m % 60).padStart(2, "0")}m ago`;
 }
 
-// Ticks after mount only, so the prerendered HTML never bakes in a clock reading.
 function useNow(intervalMs = 15000) {
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
@@ -66,53 +92,45 @@ function useNow(intervalMs = 15000) {
 }
 
 export default function Home() {
-  const { data, isDemo, scenario, setScenario, updated, reported, present } = useHelmetData();
-  const ev: Evaluation = useMemo(() => evaluate(data, present), [data, present]);
+  const { data, isDemo, scenario, setScenario, updated, present } = useHelmetData();
+  const { workers, session, startSession, endSession, renameWorker } = useWorkers();
+  const [selected, setSelected] = useState<string>("w1");
   const [showReport, setShowReport] = useState(false);
 
+  const ev: Evaluation = useMemo(() => evaluate(data, present), [data, present]);
   const byKey = useMemo(() => {
-    const map: Partial<Record<ChannelKey, Evaluation["results"][number]>> = {};
+    const map = {} as Record<SignalKey, Evaluation["results"][number]>;
     for (const r of ev.results) map[r.channel.key] = r;
     return map;
   }, [ev]);
 
+  const selectedWorker = workers.find((w) => w.id === selected) ?? workers[0];
   const hero = ev.worst;
-  // Channels the device actually published this cycle. This is a presence count,
-  // not a limit count: a real 0 (dark room, calibrated gas baseline) still counts.
-  const channelsReporting = reported;
   const counts = countLimits(ev);
-  // Some of the ten channels carry no reading at all. The screen must not answer
-  // for them: no score, no green dot, no "all clear" over half a payload.
-  const missing = ev.missingResults;
   const partial = ev.isPartial && !isDemo;
-  const missingList = missing.map((r) => r.channel.label).join(", ");
-  const partialPanel =
-    "border-amber-900/60 bg-gradient-to-br from-amber-950/40 via-slate-900 to-slate-950";
 
-  // How old the newest snapshot is, measured from when this browser received it.
   const now = useNow();
   const ageMs = now !== null && updated ? now - updated.getTime() : null;
   const stale = !isDemo && ageMs !== null && ageMs > STALE_MS;
   const ageLabel = ageMs !== null ? ageText(ageMs) : "";
 
   const phoneNumber = "201283605279";
-  const locationLink = "https://maps.google.com/?q=30.0444,31.2357";
   const sosReason = reasonText(ev);
-  const whatsappMessage = encodeURIComponent(
-    `🚨 EMERGENCY ALERT! 🚨\nHelmet Status: ${ev.level === "ok" ? "NORMAL" : "DANGER"}\nReason: ${sosReason}\nLocation: ${locationLink}`
-  );
-  const whatsappUrl = `https://wa.me/${phoneNumber}?text=${whatsappMessage}`;
-
-  const card = "rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 transition-colors hover:border-slate-700";
-  const label = "flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 mb-2";
-  const value = "font-mono text-3xl font-semibold tabular-nums text-slate-100 leading-none";
-  const unit = "text-xs font-normal text-slate-500 ml-1";
+  const whatsappUrl = `https://wa.me/${phoneNumber}?text=${encodeURIComponent(
+    `🚨 EMERGENCY ALERT! 🚨\nHelmet Status: ${ev.level === "ok" ? "NORMAL" : "DANGER"}\nReason: ${sosReason}`
+  )}`;
 
   const HeroIcon = hero ? ICONS[hero.channel.key] : CheckCircle;
+  const noFinger = !byKey.heart.present && !byKey.spo2.present;
+
+  const card = "rounded-xl border border-slate-800 bg-slate-900/70 p-3 transition-colors hover:border-slate-700";
+  const label = "flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 mb-1.5";
+  const value = "font-mono text-2xl font-semibold tabular-nums text-slate-100 leading-none";
+  const unit = "text-[10px] font-normal text-slate-500 ml-1";
 
   return (
     <div
-      className="relative min-h-screen bg-[#060b14] text-slate-200 px-4 py-6 font-sans md:px-6 md:py-8"
+      className="relative min-h-screen bg-[#060b14] px-3 py-5 font-sans text-slate-200 md:px-6 md:py-8"
       style={{
         backgroundImage:
           "linear-gradient(rgba(148,163,184,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.045) 1px, transparent 1px)",
@@ -121,42 +139,56 @@ export default function Home() {
     >
       <div className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-gradient-to-b from-teal-500/12 via-slate-900/0 to-transparent" />
 
-      <header className="relative mx-auto mb-4 max-w-6xl border-b border-slate-800 pb-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-800 bg-slate-900">
-              <HardHat className="h-6 w-6 text-teal-400" />
+      <header className="relative mx-auto mb-3 max-w-6xl border-b border-slate-800 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-800 bg-slate-900">
+              <HardHat className="h-5 w-5 text-teal-400" />
             </span>
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-500">Smart Helmet</p>
-              <h1 className="text-xl md:text-2xl font-semibold tracking-tight text-slate-100">Worker Safety Platform</h1>
+              <p className="text-[9px] font-semibold uppercase tracking-[0.22em] text-slate-500">Smart Helmet</p>
+              <h1 className="text-lg font-semibold tracking-tight text-slate-100 md:text-2xl">
+                Worker Safety Platform
+              </h1>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             {isDemo && (
-              <span className="rounded-md border border-amber-600 bg-amber-800/60 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-amber-100">
+              <span className="rounded-md border border-amber-600 bg-amber-800/60 px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.18em] text-amber-100">
                 Demo · simulated
               </span>
             )}
             <span
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-medium ${
+              className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1.5 text-[10px] font-medium ${
                 stale
                   ? "border-amber-900/70 bg-amber-950/40 text-amber-200"
                   : "border-slate-800 bg-slate-900 text-slate-400"
               }`}
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${isDemo ? "bg-amber-400" : stale ? "bg-amber-400" : ev.level === "ok" ? "bg-emerald-400" : "animate-pulse bg-rose-400"}`} />
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isDemo
+                    ? "bg-amber-400"
+                    : stale
+                    ? "bg-amber-400"
+                    : ev.level === "ok"
+                    ? "bg-emerald-400"
+                    : "animate-pulse bg-rose-400"
+                }`}
+              />
               {isDemo
                 ? "DEMO · no device data"
+                : !updated
+                ? "Connecting…"
                 : stale
-                ? `Stale · last reading received ${ageLabel}`
-                : `${ev.level === "ok" ? "Live" : "Alert"} · Firebase${updated ? ` · received ${updated.toLocaleTimeString()}` : ""}`}
+                ? `Board silent · last change ${ageLabel}`
+                : `${ev.level === "ok" ? "Live" : "Alert"} · ${data.device_id ?? "device"}`}
             </span>
-            <a href="/simulator" className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100">
-              Open sensor simulator
-            </a>
-            <a href="/safety3d" className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100">
-              Open 3D Worker View
+            <a
+              href="/safety3d"
+              className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100"
+            >
+              3D view
             </a>
           </div>
         </div>
@@ -164,141 +196,152 @@ export default function Home() {
 
       <DemoBar scenario={scenario} isDemo={isDemo} setScenario={setScenario} />
 
-      {/* Control-room status bar: every value comes from the shared rule engine */}
-      <div className="relative mx-auto mb-4 max-w-6xl overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80">
-        <div className="flex flex-wrap items-center divide-x divide-slate-800 font-mono text-[11px] uppercase tracking-wider text-slate-500">
-          <span className="px-3 py-2">Channels <b className="ml-1 text-slate-100">{channelsReporting}/10</b> <span className="normal-case tracking-normal text-slate-500">reporting</span></span>
-          {ev.isPaused && (
-            <span className="px-3 py-2">Paused <b className="ml-1 text-slate-400">{ev.pausedResults.length}</b></span>
-          )}
-          <span className="px-3 py-2">Out of limits <b className={`ml-1 ${counts.total ? "text-rose-400" : "text-emerald-400"}`}>{counts.total}</b>
+      <WorkerBar
+        workers={workers}
+        session={session}
+        selected={selected}
+        onSelect={setSelected}
+        onStart={(w) => void startSession(w)}
+        onEnd={() => void endSession()}
+        onRename={(id, name) => void renameWorker(id, name)}
+      />
+
+      <HistoryRecorder data={data} changedAt={updated} isDemo={isDemo} session={session} />
+
+      {/* Status strip: every number comes from the shared rule engine */}
+      <div className="relative mx-auto mb-3 max-w-6xl overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 font-mono text-[10px] uppercase tracking-wider text-slate-500">
+          <span>
+            Signals <b className="text-slate-100">{ev.reporting}/{ev.total}</b>
+          </span>
+          <span>
+            Out of limits{" "}
+            <b className={counts.total ? "text-rose-400" : "text-emerald-400"}>{counts.total}</b>
             {counts.total > 0 && (
-              <span className="ml-2 normal-case tracking-normal text-slate-500">
+              <span className="ml-1 normal-case tracking-normal text-slate-500">
                 {counts.danger} danger · {counts.warning} warning
               </span>
             )}
           </span>
-          <span className="px-3 py-2">Worst <b className={`ml-1 ${bandText(ev.level)}`}>{hero ? hero.channel.label : "none"}</b></span>
-          <span className="px-3 py-2">Score <b className={`ml-1 ${partial ? "text-slate-400" : bandText(ev.level)}`}>{partial ? "—" : ev.score}</b></span>
-          <span className="px-3 py-2">Helmet <b className={`ml-1 ${!byKey.worn?.present ? "text-slate-400" : byKey.worn?.band === "ok" ? "text-emerald-400" : "text-rose-400"}`}>{!byKey.worn?.present ? "NO DATA" : data.worn ? "WORN" : "OFF"}</b></span>
-          <span className="px-3 py-2">Fall <b className={`ml-1 ${!byKey.fall?.present ? "text-slate-400" : byKey.fall?.band === "ok" ? "text-emerald-400" : "text-rose-400"}`}>{!byKey.fall?.present ? "NO DATA" : data.fall ? "DETECTED" : "SECURE"}</b></span>
-          <span className="ml-auto flex items-center gap-2 px-3 py-2">
-            <span className={`h-1.5 w-1.5 rounded-full ${isDemo ? "bg-amber-400" : stale ? "bg-amber-400" : ev.level === "ok" ? "bg-emerald-400" : "animate-pulse bg-rose-400"}`} />
-            {isDemo ? "DEMO · simulated" : "Firebase · helmet_data"}
+          <span>
+            Worst <b className={bandText(ev.level)}>{hero ? hero.channel.label : "none"}</b>
+          </span>
+          <span>
+            Score <b className={bandText(ev.level)}>{ev.score}</b>
+          </span>
+          <span className="ml-auto flex items-center gap-1.5">
+            <span className={`h-1.5 w-1.5 rounded-full ${bandDot(ev.level)}`} />
+            {ev.isPaused ? "PAUSED · helmet off" : limitLabel(ev)}
           </span>
         </div>
       </div>
 
-      {/* Hero: the worst active reading drives the whole panel */}
-      <section className="relative mx-auto mb-6 grid max-w-6xl gap-4 lg:grid-cols-[1.1fr_1fr]">
-        <div className={`relative overflow-hidden rounded-2xl border p-6 ${partial ? partialPanel : bandPanel(ev.level)}`}>
-          <div className={`pointer-events-none absolute -right-20 -top-24 h-56 w-56 rounded-full blur-3xl opacity-20 ${ev.level === "danger" ? "bg-rose-500" : ev.level === "warning" || partial ? "bg-amber-500" : "bg-emerald-500"}`} />
+      {/* Hero: the worst active reading drives the panel */}
+      <section className="relative mx-auto mb-3 grid max-w-6xl gap-3 lg:grid-cols-[1.1fr_1fr]">
+        <div className={`relative overflow-hidden rounded-2xl border p-4 md:p-6 ${bandPanel(ev.level)}`}>
+          <div
+            className={`pointer-events-none absolute -right-20 -top-24 h-56 w-56 rounded-full opacity-20 blur-3xl ${
+              ev.level === "danger" ? "bg-rose-500" : ev.level === "warning" ? "bg-amber-500" : "bg-emerald-500"
+            }`}
+          />
           <div className="relative">
-            <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
+            <p className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
               <HeroIcon className="h-4 w-4" />
-              {hero
-                ? `${hero.channel.label} · ${hero.channel.labelAr}`
-                : partial
-                ? "Coverage · القنوات المتصلة"
-                : "Safety score · كل القنوات"}
+              {hero ? `${hero.channel.label} · ${hero.channel.labelAr}` : "Safety score · كل الإشارات"}
             </p>
-            <div className="mt-3 flex flex-wrap items-end gap-3">
-              <span className={`font-mono text-8xl font-semibold leading-none tracking-tighter tabular-nums md:text-9xl ${hero ? bandText(hero.band) : partial ? "text-amber-300" : "text-emerald-400"}`}>
-                {hero ? hero.value : partial ? `${ev.reporting}/10` : ev.score}
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <span
+                className={`font-mono text-6xl font-semibold leading-none tracking-tighter tabular-nums md:text-8xl ${bandText(
+                  hero ? hero.band : ev.level
+                )}`}
+              >
+                {hero ? hero.display : ev.score}
               </span>
-              <span className="mb-2 text-xl font-medium text-slate-500">
-                {hero ? hero.channel.unit : partial ? "channels" : "/100"}
+              <span className="mb-1.5 text-base font-medium text-slate-500">
+                {hero ? hero.channel.unit : "/100"}
               </span>
-              <span className={`mb-2 rounded-md border px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider ${hero ? bandChip(hero.band) : partial ? "border-amber-900/70 bg-amber-950/50 text-amber-300" : bandChip("ok")}`}>
-                {hero
-                  ? `${hero.band === "danger" ? "DANGER" : "WARNING"} · ${hero.message}`
-                  : partial
-                  ? `PARTIAL DATA · ${missing.length} CHANNELS NO DATA`
-                  : "ALL CLEAR"}
+              <span
+                className={`mb-1.5 rounded-md border px-2 py-1 text-[10px] font-bold uppercase tracking-wider ${bandChip(
+                  hero ? hero.band : ev.level
+                )}`}
+              >
+                {hero ? `${hero.band === "danger" ? "DANGER" : "WARNING"} · ${hero.message}` : "ALL CLEAR"}
               </span>
             </div>
 
-            <div className="mt-6 flex gap-1.5">
-              <span className={`h-1.5 flex-1 rounded-full ${ev.level === "danger" ? "bg-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.7)]" : "bg-slate-800"}`} />
-              <span className={`h-1.5 flex-1 rounded-full ${ev.level === "warning" ? "bg-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.6)]" : "bg-slate-800"}`} />
-              <span className={`h-1.5 flex-1 rounded-full ${ev.level === "ok" && !partial ? "bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.6)]" : "bg-slate-800"}`} />
-            </div>
-            <div className="mt-2 flex justify-between text-[10px] uppercase tracking-wider text-slate-500">
-              <span>Danger</span>
-              <span>Warning</span>
-              <span>Normal</span>
+            <div className="mt-4 flex gap-1.5">
+              <span className={`h-1.5 flex-1 rounded-full ${ev.level === "danger" ? "bg-rose-500" : "bg-slate-800"}`} />
+              <span className={`h-1.5 flex-1 rounded-full ${ev.level === "warning" ? "bg-amber-400" : "bg-slate-800"}`} />
+              <span className={`h-1.5 flex-1 rounded-full ${ev.level === "ok" ? "bg-emerald-400" : "bg-slate-800"}`} />
             </div>
 
-            <p className={`mt-5 flex items-center gap-2 text-xs ${stale ? "text-amber-300" : "text-slate-500"}`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${isDemo ? "bg-amber-400" : stale ? "bg-amber-400" : ev.level === "ok" ? "bg-emerald-400" : "bg-rose-400"}`} />
+            <p className={`mt-3 flex items-center gap-2 text-[11px] ${stale ? "text-amber-300" : "text-slate-500"}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${stale ? "bg-amber-400" : bandDot(ev.level)}`} />
               {isDemo
                 ? `Simulated scenario · ${scenario} · not device data`
                 : !updated
-                ? "Connecting to Firebase…"
+                ? "Waiting for the first reading from Firebase…"
                 : stale
-                ? `No new reading from the helmet · last reading received ${ageLabel} (${updated.toLocaleTimeString()})`
-                : `Live readings from the helmet · received ${updated.toLocaleTimeString()}`}
+                ? `The board has not sent a new reading for ${ageLabel}. What you see is its last snapshot.`
+                : `Live from ${data.device_id ?? "the board"} · last change ${ageLabel}`}
             </p>
-            {partial && (
-              <p className="mt-1.5 text-xs text-amber-200/90">
-                No reading from {missing.length} of 10 channels ({missingList}) — shown as no data, not as zero.
+            {noFinger && !isDemo && (
+              <p className="mt-1.5 text-[11px] text-slate-400">
+                No finger on the MAX30102, so heart rate and blood oxygen are not being measured right
+                now. They are the only two signals that come and go.
               </p>
             )}
             {ev.isPaused && (
-              <p className="mt-1.5 text-xs text-slate-400">
-                {ev.pausedResults.length} channels paused until the helmet is worn again — values stay visible below.
+              <p className="mt-1.5 text-[11px] text-slate-400">
+                The helmet is reported as off, so the five continuous signals are paused rather than scored.
               </p>
             )}
           </div>
         </div>
 
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3">
           <div
-            className={`flex flex-1 flex-col justify-center gap-4 rounded-2xl border p-5 ${
+            className={`flex flex-1 flex-col justify-center gap-3 rounded-2xl border p-4 ${
               ev.level === "danger"
                 ? "border-rose-900/70 bg-gradient-to-r from-rose-950/70 to-rose-950/20"
                 : ev.level === "warning"
                 ? "border-amber-900/70 bg-gradient-to-r from-amber-950/60 to-amber-950/20"
-                : partial
-                ? "border-amber-900/70 bg-gradient-to-r from-amber-950/50 to-amber-950/10"
                 : "border-emerald-900/70 bg-gradient-to-r from-emerald-950/50 to-emerald-950/10"
             }`}
           >
-            <div className="flex items-start gap-3">
-              {ev.level === "ok" && !partial ? (
-                <CheckCircle className="mt-0.5 h-6 w-6 shrink-0 text-emerald-400" />
-              ) : ev.level === "ok" ? (
-                <AlertTriangle className="mt-0.5 h-6 w-6 shrink-0 text-amber-400" />
+            <div className="flex items-start gap-2.5">
+              {ev.level === "ok" ? (
+                <CheckCircle className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
               ) : (
-                <span className="relative mt-1.5 flex h-3 w-3 shrink-0">
-                  <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-70 ${ev.level === "danger" ? "bg-rose-500" : "bg-amber-400"}`} />
-                  <span className={`relative inline-flex h-3 w-3 rounded-full ${ev.level === "danger" ? "bg-rose-500" : "bg-amber-400"}`} />
-                </span>
+                <AlertTriangle
+                  className={`mt-0.5 h-5 w-5 shrink-0 ${ev.level === "danger" ? "text-rose-400" : "text-amber-400"}`}
+                />
               )}
               <div>
-                <p className={`text-[11px] font-semibold uppercase tracking-[0.18em] ${ev.level === "ok" ? (partial ? "text-amber-400/90" : "text-emerald-500/90") : ev.level === "warning" ? "text-amber-400/90" : "text-rose-400/90"}`}>
-                  {ev.level === "ok" ? (partial ? "Partial data" : "All clear") : ev.level === "warning" ? "Warning" : "Critical warning"}
+                <p
+                  className={`text-[10px] font-semibold uppercase tracking-[0.18em] ${
+                    ev.level === "ok" ? "text-emerald-500/90" : ev.level === "warning" ? "text-amber-400/90" : "text-rose-400/90"
+                  }`}
+                >
+                  {ev.level === "ok" ? "All clear" : ev.level === "warning" ? "Warning" : "Critical"}
                   {isDemo ? " · demo" : ""}
                 </p>
-                <p className={`mt-1 text-xl font-semibold leading-tight ${ev.level === "ok" ? (partial ? "text-amber-100" : "text-emerald-200") : ev.level === "warning" ? "text-amber-100" : "text-rose-100"}`}>
-                  {ev.level === "ok" && partial
-                    ? `No reading from ${missing.length} of 10 channels: ${missingList}`
-                    : sosReason}
+                <p
+                  className={`mt-1 text-base font-semibold leading-tight ${
+                    ev.level === "ok" ? "text-emerald-200" : ev.level === "warning" ? "text-amber-100" : "text-rose-100"
+                  }`}
+                >
+                  {sosReason}
                 </p>
-                {!isDemo && data.reasons && ev.level !== "ok" && (
-                  <p className="mt-2 font-mono text-[10px] uppercase tracking-wider text-slate-500">
+                {!isDemo && data.reasons && data.reasons !== sosReason && (
+                  <p className="mt-1.5 font-mono text-[9px] uppercase tracking-wider text-slate-500">
                     device reason: {data.reasons}
-                  </p>
-                )}
-                {!isDemo && data.danger && ev.level === "ok" && (
-                  <p className="mt-2 font-mono text-[10px] uppercase tracking-wider text-slate-500">
-                    device flag: danger — ignored, live readings are within limits
                   </p>
                 )}
               </div>
             </div>
             {isDemo ? (
-              <div className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-800/70 bg-amber-950/40 px-5 py-3 text-sm font-semibold text-amber-300/80">
+              <div className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-800/70 bg-amber-950/40 px-4 py-2.5 text-[13px] font-semibold text-amber-300/80">
                 <MessageCircle className="h-4 w-4" />
                 SOS disabled in demo mode
               </div>
@@ -307,7 +350,7 @@ export default function Home() {
                 href={whatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-emerald-950/40 transition-colors hover:bg-emerald-500"
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-[13px] font-semibold text-white shadow-lg shadow-emerald-950/40 transition-colors hover:bg-emerald-500"
               >
                 <MessageCircle className="h-4 w-4" />
                 Send WhatsApp SOS
@@ -315,23 +358,36 @@ export default function Home() {
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            {(["heart", "gas", "temperature"] as ChannelKey[]).map((k) => {
-              const r = byKey[k]!;
+          <div className="grid grid-cols-3 gap-2">
+            {(["heart", "spo2", "gas"] as SignalKey[]).map((k) => {
+              const r = byKey[k];
               const Icon = ICONS[k];
               return (
-                <div key={k} className={`rounded-xl border p-3 ${r.band === "ok" ? "border-slate-800 bg-slate-900/70" : r.band === "warning" ? "border-amber-900/70 bg-amber-950/30" : "border-rose-900/70 bg-rose-950/30"}`}>
-                  <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500"><Icon className="h-3.5 w-3.5" /> {r.channel.label}</p>
-                  <p className={`mt-2 font-mono font-semibold tabular-nums leading-none ${r.present ? `text-3xl ${bandText(r.band)}` : "text-lg tracking-wider text-slate-500"}`}>
-                    {r.present ? (
-                      <>
-                        {r.value}
-                        <span className={unit}>{r.channel.unit}</span>
-                      </>
-                    ) : (
-                      "NO DATA"
-                    )}
+                <div
+                  key={k}
+                  className={`rounded-xl border p-2.5 ${
+                    !r.present
+                      ? "border-slate-800 bg-slate-900/50"
+                      : r.band === "ok"
+                      ? "border-slate-800 bg-slate-900/70"
+                      : r.band === "warning"
+                      ? "border-amber-900/70 bg-amber-950/30"
+                      : "border-rose-900/70 bg-rose-950/30"
+                  }`}
+                >
+                  <p className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                    <Icon className="h-3 w-3" /> {r.channel.label}
                   </p>
+                  {r.present ? (
+                    <p className={`mt-1.5 font-mono text-xl font-semibold tabular-nums leading-none ${bandText(r.band)}`}>
+                      {r.display}
+                      <span className={unit}>{r.channel.unit}</span>
+                    </p>
+                  ) : (
+                    <p className="mt-1.5 text-[10px] font-semibold leading-tight text-slate-500">
+                      No finger on sensor
+                    </p>
+                  )}
                 </div>
               );
             })}
@@ -339,7 +395,51 @@ export default function Home() {
         </div>
       </section>
 
+      {/* The eight signals this board can actually produce */}
+      <section className="mx-auto mb-3 grid max-w-6xl grid-cols-2 gap-2 md:grid-cols-4">
+        {ev.results.map((r) => {
+          const Icon = ICONS[r.channel.key];
+          const isFlag = r.channel.key === "fall";
+          const missing = !r.present;
+          return (
+            <div
+              key={r.channel.key}
+              className={`${card} ${r.paused ? "opacity-50" : ""} ${
+                !missing && r.band !== "ok" ? (r.band === "danger" ? "border-rose-900/70" : "border-amber-900/70") : ""
+              }`}
+            >
+              <p className={label}>
+                <Icon className="h-3 w-3" /> {r.channel.label}
+                {r.paused && (
+                  <span className="ml-auto rounded border border-slate-700 px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wider text-slate-500">
+                    paused
+                  </span>
+                )}
+              </p>
+              {missing ? (
+                <p className="font-mono text-[11px] font-semibold leading-tight text-slate-500">
+                  {r.channel.key === "heart" || r.channel.key === "spo2"
+                    ? "No finger on the MAX30102"
+                    : "No reading"}
+                </p>
+              ) : (
+                <p className={isFlag ? `text-lg font-semibold ${bandText(r.band)}` : value}>
+                  {r.display}
+                  {!isFlag && <span className={unit}>{r.channel.unit}</span>}
+                </p>
+              )}
+              <p className="mt-1 font-mono text-[8px] uppercase tracking-wider text-slate-600">
+                {r.channel.source}
+              </p>
+            </div>
+          );
+        })}
+      </section>
+
+      <HistoryPanel worker={selectedWorker} session={session} />
+
       <ModelPanel data={data} isDemo={isDemo} present={present} />
+
       <DeviceAiCard
         data={data}
         updated={updated}
@@ -350,128 +450,62 @@ export default function Home() {
         reporting={ev.reporting}
       />
 
-      <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="grid grid-cols-2 content-start gap-4 md:grid-cols-3 lg:col-span-2">
-          {(["humidity", "distance", "light", "noise", "fall", "worn"] as ChannelKey[]).map((k) => {
-            const r = byKey[k]!;
-            const Icon = ICONS[k];
-            const isFlag = k === "fall" || k === "worn";
-            return (
-              <div key={k} className={`${card} ${r.paused ? "opacity-50" : ""}`}>
-                <p className={label}>
-                  <Icon className="h-3.5 w-3.5" /> {r.channel.label}
-                  {r.paused && <span className="ml-auto rounded border border-slate-700 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-slate-500">paused</span>}
-                </p>
-                <p className={!r.present ? "font-mono text-lg font-semibold tracking-wider text-slate-500" : isFlag ? `text-2xl font-semibold ${bandText(r.band)}` : value}>
-                  {r.present ? (
-                    <>
-                      {r.value}
-                      {!isFlag && <span className={unit}>{r.channel.unit}</span>}
-                    </>
-                  ) : (
-                    "NO DATA"
-                  )}
-                </p>
-              </div>
-            );
-          })}
-
-          <div className="col-span-2 overflow-hidden rounded-xl border border-slate-800 bg-slate-900/70 md:col-span-3">
-            <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                Sensor matrix · all 10 channels
-                {ev.isPaused && <span className="ml-2 normal-case tracking-normal text-slate-500">— greyed rows are not monitored while the helmet is off</span>}
-              </p>
-              <p className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
-                <span className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${ev.level === "ok" && !partial ? "bg-emerald-400" : ev.level === "warning" || partial ? "bg-amber-400" : "bg-rose-400"}`} />
-                {limitLabel(ev)}
-                {missing.length > 0 && <span className="text-slate-600"> · {missing.length} no data</span>}
-              </p>
-            </div>
-            <div className="divide-y divide-slate-800/70">
-              {ev.results.map((r) => (
-                <div key={r.channel.key} className={`flex items-center justify-between px-3 py-[7px] ${r.paused ? "opacity-50" : ""}`}>
-                  <span className="font-mono text-[11px] uppercase tracking-wider text-slate-500">{r.channel.label}</span>
-                  <span className="flex items-center gap-2">
-                    {r.paused && (
-                      <span className="rounded border border-slate-700 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-slate-500">
-                        paused
-                      </span>
-                    )}
-                    <span className={`font-mono text-[11px] font-semibold tabular-nums ${!r.present ? "text-slate-500" : r.paused ? "text-slate-500" : r.band === "ok" ? "text-slate-200" : bandText(r.band)}`}>
-                      {r.present ? `${r.value}${r.channel.unit ? ` ${r.channel.unit}` : ""}` : "NO DATA"}
-                    </span>
-                    <span className={`h-1.5 w-1.5 rounded-full ${!r.present ? "bg-slate-700" : r.paused ? "bg-slate-600" : bandDot(r.band)}`} />
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className={`${card} flex flex-col`}>
-          <p className={`${label} mb-3`}><MapPin className="h-3.5 w-3.5" /> Live Location Tracker</p>
-          <div className="flex-grow overflow-hidden rounded-lg border border-slate-800 min-h-[280px]">
-            <iframe width="100%" height="100%" style={{ border: 0, minHeight: "320px" }} loading="lazy" allowFullScreen referrerPolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=30.0444,31.2357&t=&z=13&ie=UTF8&iwloc=&output=embed"></iframe>
-          </div>
-        </div>
-      </div>
-
-      <div className="mx-auto mt-6 max-w-6xl">
-        <TrendChart
-          spo2={byKey.spo2?.present ? Number(data.spo2) || 0 : null}
-          heart={byKey.heart?.present ? Number(data.heart_rate) || 0 : null}
-          gas={byKey.gas?.present ? Number(data.gas) || 0 : null}
-          temp={byKey.temperature?.present ? Number(data.temperature) || 0 : null}
-          isDemo={isDemo}
-        />
-      </div>
-
-      <div className="mx-auto mt-6 max-w-6xl rounded-xl border border-slate-800 bg-slate-900/60 p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-slate-300">
+      <div className="mx-auto mt-3 max-w-6xl rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-[13px] font-semibold uppercase tracking-wider text-slate-300">
             <Sparkles className="h-4 w-4 text-teal-400" />
-            AI Diagnostics &amp; Safety Report
+            Safety report
           </h2>
-          <span className="rounded-md border border-slate-800 px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-            Rule-based · all 10 channels{isDemo ? " · demo data" : ""}
+          <span className="rounded-md border border-slate-800 px-2 py-1 text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+            Rule-based · {ev.total} signals{isDemo ? " · demo data" : ""}
           </span>
         </div>
         <button
           onClick={() => setShowReport(true)}
-          className="mb-4 w-full rounded-lg bg-teal-600 px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-500 md:w-auto"
+          className="mb-3 w-full rounded-lg bg-teal-600 px-5 py-2.5 text-[13px] font-semibold text-white transition-colors hover:bg-teal-500 md:w-auto"
         >
           {showReport ? "إعادة تشغيل التحليل" : "تشغيل تحليل السلامة"}
         </button>
         {showReport && (
-          <div className="grid gap-6 md:grid-cols-[150px_1fr]">
-            <div className={`flex flex-col items-center justify-center rounded-xl border p-4 ${partial ? partialPanel : bandPanel(ev.level)}`}>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Safety score</p>
-              <p className={`mt-1 font-mono text-4xl font-semibold tabular-nums leading-none ${partial ? "text-amber-300" : bandText(ev.level)}`}>{partial ? "—" : ev.score}</p>
-              <p className={`mt-1.5 text-[11px] font-semibold ${partial ? "text-amber-300" : bandText(ev.level)}`}>
-                {partial ? "بيانات ناقصة" : ev.level === "ok" ? "آمن" : ev.level === "warning" ? "تحذير" : "خطر"}
+          <div className="grid gap-4 md:grid-cols-[130px_1fr]">
+            <div className={`flex flex-col items-center justify-center rounded-xl border p-3 ${bandPanel(ev.level)}`}>
+              <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">Safety score</p>
+              <p className={`mt-1 font-mono text-3xl font-semibold tabular-nums leading-none ${bandText(ev.level)}`}>
+                {ev.score}
+              </p>
+              <p className={`mt-1 text-[10px] font-semibold ${bandText(ev.level)}`}>
+                {ev.level === "ok" ? "آمن" : ev.level === "warning" ? "تحذير" : "خطر"}
               </p>
             </div>
-            <div className="space-y-4">
+            <div className="space-y-3">
               <div>
-                <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Findings · per sensor</p>
-                {ev.isPaused && (
-                  <p className="mb-2 text-xs text-slate-500">
-                    {ev.pausedResults.length} قنوات متوقفة مؤقتاً لأن الخوذة مش مرتدية — القيم ظاهرة لكنها مش داخلة في التقييم.
-                  </p>
-                )}
-                <ul className="grid gap-1.5 md:grid-cols-2">
+                <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Findings · per signal
+                </p>
+                <ul className="grid gap-1 md:grid-cols-2">
                   {ev.results.map((r) => (
-                    <li key={r.channel.key} className="flex items-start gap-2 text-sm">
+                    <li key={r.channel.key} className="flex items-start gap-1.5 text-[12px]">
                       {!r.present ? (
                         <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-600" />
                       ) : r.band === "ok" ? (
-                        <CheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                        <CheckCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
                       ) : (
-                        <AlertTriangle className={`mt-0.5 h-4 w-4 shrink-0 ${r.band === "danger" ? "text-rose-400" : "text-amber-400"}`} />
+                        <AlertTriangle
+                          className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${r.band === "danger" ? "text-rose-400" : "text-amber-400"}`}
+                        />
                       )}
-                      <span className={!r.present ? "text-slate-500" : r.paused ? "text-slate-500" : r.band === "ok" ? "text-slate-400" : "text-slate-200"}>
-                        {r.channel.labelAr}: {r.present ? `${r.value}${r.channel.unit ? ` ${r.channel.unit}` : ""}` : "لا قراءة (NO DATA)"}
+                      <span
+                        className={
+                          !r.present
+                            ? "text-slate-500"
+                            : r.paused
+                            ? "text-slate-500"
+                            : r.band === "ok"
+                            ? "text-slate-400"
+                            : "text-slate-200"
+                        }
+                      >
+                        {r.channel.labelAr}: {r.present ? `${r.display}${r.channel.unit ? ` ${r.channel.unit}` : ""}` : "لا قراءة"}
                         {!r.present ? "" : r.paused ? " · متوقف" : r.band !== "ok" ? ` · ${r.band === "danger" ? "خطر" : "تحذير"}` : ""}
                       </span>
                     </li>
@@ -479,14 +513,20 @@ export default function Home() {
                 </ul>
               </div>
               <div>
-                <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">التوصيات الفورية</p>
-                <ol className="space-y-1.5">
+                <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  التوصيات الفورية
+                </p>
+                <ol className="space-y-1">
                   {(ev.active.length
-                    ? Array.from(new Set(ev.active.map((r) => r.channel.recommendationAr(data))))
-                    : ["الاستمرار في العمل بأمان، كل القنوات داخل الحدود."]
+                    ? Array.from(
+                        new Set(ev.active.map((r) => r.channel.recommendationAr(r.value ?? 0)))
+                      ).filter(Boolean)
+                    : ["الاستمرار في العمل بأمان، كل الإشارات داخل الحدود."]
                   ).map((rec, i) => (
-                    <li key={i} className="flex items-start gap-2 text-sm text-slate-300">
-                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-slate-800 text-[9px] font-semibold text-slate-400">{i + 1}</span>
+                    <li key={i} className="flex items-start gap-2 text-[12px] text-slate-300">
+                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-slate-800 text-[9px] font-semibold text-slate-400">
+                        {i + 1}
+                      </span>
                       <span>{rec}</span>
                     </li>
                   ))}
@@ -496,6 +536,24 @@ export default function Home() {
           </div>
         )}
       </div>
+
+      <section className="mx-auto mt-3 max-w-6xl rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+          What is on this board
+        </p>
+        <ul className="grid gap-1 md:grid-cols-2">
+          {HARDWARE_NOTES.map((n) => (
+            <li key={n} className="flex items-start gap-1.5 text-[11px] leading-snug text-slate-500">
+              <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-slate-600" />
+              {n}
+            </li>
+          ))}
+        </ul>
+        <p className="mt-2 text-[10px] leading-snug text-slate-600">
+          Bench simulator: <a className="text-slate-400 underline" href="/simulator">/simulator</a> writes
+          test values to the same Firebase node and is labelled simulated everywhere it appears.
+        </p>
+      </section>
     </div>
   );
 }

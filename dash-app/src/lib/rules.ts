@@ -1,7 +1,18 @@
-// Single source of truth for every safety rule in the dashboard.
-// Every surface (status strip, alert banner, hero card, sensor matrix, 3D tags,
-// safety report and the WhatsApp SOS text) evaluates readings through this file,
-// so no two screens can disagree.
+// Single source of truth for every reading and every safety rule in the dashboard.
+//
+// The board Mina wired publishes eight signals and nothing else:
+//   DHT22    -> temperature, humidity
+//   MQ-135   -> gas
+//   MPU6050  -> acc_mag, gyro_mag, fall
+//   MAX30102 -> heart_rate, spo2 (only while a finger is on the sensor)
+//
+// Distance, light and noise are not on this hardware, so they are not channels:
+// no card, no rule, no history row. A signal the board cannot produce must not sit
+// on screen as "no data" - it simply is not part of this design.
+//
+// The one channel that genuinely disappears is heart rate / SpO2: the MAX30102 only
+// reports while a finger rests on it, so a missing reading there is a real state and
+// the UI says exactly that instead of a generic NO DATA.
 
 export type Band = "ok" | "warning" | "danger";
 
@@ -11,259 +22,311 @@ export type HelmetData = {
   gas: number;
   heart_rate: number;
   spo2: number;
-  distance: number;
-  light: number;
-  noise: number;
   fall: boolean;
   worn: boolean;
-  // Raw MPU6050 magnitudes. The rule engine scores `fall` from the sketch's own decision;
-  // these two exist because the trained model takes them as inputs, and the firmware
-  // publishes them alongside the ten scored channels.
   acc_mag?: number;
   gyro_mag?: number;
-  // the device also publishes its own flags; they are shown as a secondary note only
   danger?: boolean;
   reasons?: string;
+  device_id?: string;
+  uptime_ms?: number;
+  ai_class?: string;
+  ai_inference_us?: number;
+  ai_green?: number;
+  ai_yellow?: number;
+  ai_red?: number;
+  help_requested?: boolean;
+  gas_raw?: number;
+  // Retired channels from the old ten-channel build. Kept optional so older payloads
+  // and the bench simulator still type-check; nothing reads them any more.
+  distance?: number;
+  light?: number;
+  noise?: number;
+  sim?: boolean;
 };
 
-export type ChannelKey =
-  | "fall"
-  | "worn"
-  | "gas"
-  | "spo2"
-  | "heart"
-  | "temperature"
-  | "distance"
-  | "noise"
-  | "light"
-  | "humidity";
+export const SIGNAL_KEYS = [
+  "temperature",
+  "humidity",
+  "gas",
+  "heart",
+  "spo2",
+  "acc",
+  "gyro",
+  "fall",
+] as const;
 
-export type Channel = {
-  key: ChannelKey;
+export type SignalKey = (typeof SIGNAL_KEYS)[number];
+// Old name, kept so the model panel keeps compiling.
+export type ChannelKey = SignalKey;
+
+export type ChartBand = { from: number | null; to: number | null; level: "warning" | "danger" };
+
+export type Signal = {
+  key: SignalKey;
   label: string;
   labelAr: string;
   unit: string;
-  order: number; // precedence inside the same band
+  source: string;
+  order: number;
+  /** enters the rule engine, the score and the alert list */
+  scored: boolean;
+  /** has a meaningful time series (a boolean flag does not) */
+  chartable: boolean;
   weight: { warning: number; danger: number };
-  value: (d: HelmetData) => string | number;
-  band: (d: HelmetData) => Band;
-  message: (d: HelmetData) => string; // computed reason, English
-  messageAr: (d: HelmetData) => string;
-  recommendationAr: (d: HelmetData) => string;
+  read: (d: HelmetData) => number | null;
+  format: (v: number) => string;
+  band: (v: number) => Band;
+  message: (v: number) => string;
+  messageAr: (v: number) => string;
+  recommendationAr: (v: number) => string;
+  /** shaded zones drawn on the history chart, from the same numbers as the rules */
+  bands: ChartBand[];
+  /** default y-axis for the history chart, widened when a reading leaves it */
+  domain: [number, number];
 };
 
-const num = (v: unknown) => (typeof v === "number" && isFinite(v) ? v : Number(v) || 0);
-
-// Thresholds, in the order they appear on screen.
-// Defensible references are noted per channel so they can be defended in the defense.
-export const THRESHOLDS: Record<
-  ChannelKey,
-  { warning: string; danger: string; basis: string }
-> = {
-  fall: { warning: "-", danger: "accelerometer reports a fall", basis: "MPU6050 impact + orientation change" },
-  worn: { warning: "-", danger: "helmet not on head", basis: "worn switch on the helmet" },
-  gas: { warning: "> 200 ppm", danger: "> 300 ppm", basis: "MQ-2 combustible-gas scale used by the prototype" },
-  spo2: { warning: "91-94 %", danger: "<= 90 %", basis: "pulse-oximeter clinical bands" },
-  heart: { warning: "< 50 or > 120 bpm", danger: "< 40 or > 140 bpm", basis: "resting 60-100, sustained work 100-120, >140 sustained is an emergency" },
-  temperature: { warning: "> 35 C", danger: "> 40 C", basis: "heat-stress guidance for working environments (ACGIH action level)" },
-  distance: { warning: "< 150 cm", danger: "< 100 cm", basis: "proximity warning for moving plant" },
-  noise: { warning: "> 85 dB", danger: "> 95 dB", basis: "85 dB is the 8-hour action level, 95 dB is a short-exposure limit" },
-  light: { warning: "< 50 lux", danger: "< 20 lux", basis: "below ~50 lux the work area is under-lit" },
-  humidity: { warning: "< 25 % or > 70 %", danger: "< 15 % or > 85 %", basis: "comfort/safety band; dry air raises static risk, humid air fogs the visor" },
+const num = (v: unknown): number | null => {
+  if (v === undefined || v === null || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
 };
 
-export const CHANNELS: Channel[] = [
-  {
-    key: "fall",
-    label: "Fall",
-    labelAr: "السقوط",
-    unit: "",
-    order: 1,
-    weight: { warning: 0, danger: 40 },
-    value: (d) => (d.fall ? "DETECTED" : "SECURE"),
-    band: (d) => (d.fall ? "danger" : "ok"),
-    message: () => "Worker fall detected",
-    messageAr: () => "تم رصد سقوط للعامل",
-    recommendationAr: () => "التأكد من حالة العامل فوراً وإرسال موقع الحادث.",
-  },
-  {
-    key: "worn",
-    label: "Helmet worn",
-    labelAr: "ارتداء الخوذة",
-    unit: "",
-    order: 2,
-    weight: { warning: 0, danger: 10 },
-    value: (d) => (d.worn ? "YES" : "NO"),
-    band: (d) => (d.worn === false ? "danger" : "ok"),
-    message: () => "Helmet is not being worn",
-    messageAr: () => "الخوذة غير مرتدية",
-    recommendationAr: () => "ارتداء الخوذة قبل استكمال العمل.",
-  },
-  {
-    key: "gas",
-    label: "Gas",
-    labelAr: "الغاز",
-    unit: "ppm",
-    order: 3,
-    weight: { warning: 20, danger: 30 },
-    value: (d) => num(d.gas),
-    band: (d) => (num(d.gas) > 300 ? "danger" : num(d.gas) > 200 ? "warning" : "ok"),
-    message: (d) => `Gas level ${num(d.gas)} ppm`,
-    messageAr: (d) => `مستوى الغاز ${num(d.gas)} ppm`,
-    recommendationAr: () => "إخلاء المنطقة وتشغيل التهوية فوراً.",
-  },
-  {
-    key: "spo2",
-    label: "Blood oxygen",
-    labelAr: "أكسجين الدم",
-    unit: "%",
-    order: 4,
-    weight: { warning: 10, danger: 25 },
-    value: (d) => num(d.spo2),
-    band: (d) => {
-      const v = num(d.spo2);
-      if (v <= 0) return "ok";
-      return v <= 90 ? "danger" : v <= 94 ? "warning" : "ok";
-    },
-    message: (d) => `Low blood oxygen ${num(d.spo2)}%`,
-    messageAr: (d) => `أكسجين الدم ${num(d.spo2)}%`,
-    recommendationAr: () => "الجلوس في مكان جيد التهوية واستدعاء المساعدة الطبية.",
-  },
-  {
-    key: "heart",
-    label: "Heart rate",
-    labelAr: "نبض القلب",
-    unit: "bpm",
-    order: 5,
-    weight: { warning: 8, danger: 20 },
-    value: (d) => num(d.heart_rate),
-    band: (d) => {
-      const v = num(d.heart_rate);
-      if (v <= 0) return "ok";
-      if (v < 40 || v > 140) return "danger";
-      if (v < 50 || v > 120) return "warning";
-      return "ok";
-    },
-    message: (d) => `Heart rate ${num(d.heart_rate)} bpm`,
-    messageAr: (d) => `نبض القلب ${num(d.heart_rate)} bpm`,
-    recommendationAr: () => "إيقاف المجهود وأخذ راحة ومراقبة النبض، وطلب مساعدة طبية لو استمر.",
-  },
+const one = (v: number) => (Math.round(v * 10) / 10).toFixed(1);
+const int = (v: number) => String(Math.round(v));
+
+export const SIGNALS: Signal[] = [
   {
     key: "temperature",
     label: "Temperature",
     labelAr: "درجة الحرارة",
     unit: "°C",
-    order: 6,
+    source: "DHT22 · GPIO 4",
+    order: 3,
+    scored: true,
+    chartable: true,
     weight: { warning: 8, danger: 20 },
-    value: (d) => num(d.temperature),
-    band: (d) => (num(d.temperature) > 40 ? "danger" : num(d.temperature) > 35 ? "warning" : "ok"),
-    message: (d) => `High temperature ${num(d.temperature)} C`,
-    messageAr: (d) => `درجة الحرارة ${num(d.temperature)} C`,
+    read: (d) => num(d.temperature),
+    format: one,
+    band: (v) => (v > 40 ? "danger" : v > 35 ? "warning" : "ok"),
+    message: (v) => `High temperature ${one(v)} C`,
+    messageAr: (v) => `درجة الحرارة ${one(v)} C`,
     recommendationAr: () => "أخذ استراحة في مكان بارد وشرب مياه.",
-  },
-  {
-    key: "distance",
-    label: "Distance",
-    labelAr: "المسافة",
-    unit: "cm",
-    order: 7,
-    weight: { warning: 6, danger: 15 },
-    value: (d) => num(d.distance),
-    band: (d) => {
-      const v = num(d.distance);
-      if (v <= 0) return "ok";
-      return v < 100 ? "danger" : v < 150 ? "warning" : "ok";
-    },
-    message: (d) => `Obstacle at ${num(d.distance)} cm`,
-    messageAr: (d) => `عائق على مسافة ${num(d.distance)} cm`,
-    recommendationAr: () => "الابتعاد عن المعدات أو العوائق فوراً.",
-  },
-  {
-    key: "noise",
-    label: "Noise",
-    labelAr: "الضوضاء",
-    unit: "dB",
-    order: 8,
-    weight: { warning: 5, danger: 12 },
-    value: (d) => num(d.noise),
-    band: (d) => (num(d.noise) > 95 ? "danger" : num(d.noise) > 85 ? "warning" : "ok"),
-    message: (d) => `Noise ${num(d.noise)} dB`,
-    messageAr: (d) => `الضوضاء ${num(d.noise)} dB`,
-    recommendationAr: () => "استخدام واقي سمع أو تقليل مدة التعرض للضوضاء.",
-  },
-  {
-    key: "light",
-    label: "Light",
-    labelAr: "الإضاءة",
-    unit: "lux",
-    order: 9,
-    weight: { warning: 5, danger: 10 },
-    value: (d) => num(d.light),
-    band: (d) => {
-      const v = num(d.light);
-      if (v <= 0) return "ok";
-      return v < 20 ? "danger" : v < 50 ? "warning" : "ok";
-    },
-    message: (d) => `Low light ${num(d.light)} lux`,
-    messageAr: (d) => `الإضاءة منخفضة ${num(d.light)} lux`,
-    recommendationAr: () => "تشغيل إضاءة إضافية قبل استكمال العمل.",
+    bands: [
+      { from: 35, to: 40, level: "warning" },
+      { from: 40, to: null, level: "danger" },
+    ],
+    domain: [10, 50],
   },
   {
     key: "humidity",
     label: "Humidity",
     labelAr: "الرطوبة",
     unit: "%",
-    order: 10,
+    source: "DHT22 · GPIO 4",
+    order: 4,
+    scored: true,
+    chartable: true,
     weight: { warning: 4, danger: 8 },
-    value: (d) => num(d.humidity),
-    band: (d) => {
-      const v = num(d.humidity);
-      if (v <= 0) return "ok";
-      return v < 15 || v > 85 ? "danger" : v < 25 || v > 70 ? "warning" : "ok";
-    },
-    message: (d) => `Humidity ${num(d.humidity)} %`,
-    messageAr: (d) => `الرطوبة ${num(d.humidity)} %`,
+    read: (d) => num(d.humidity),
+    format: one,
+    band: (v) => (v < 15 || v > 85 ? "danger" : v < 25 || v > 70 ? "warning" : "ok"),
+    message: (v) => `Humidity ${one(v)} %`,
+    messageAr: (v) => `الرطوبة ${one(v)} %`,
     recommendationAr: () => "ضبط التهوية أو أخذ راحة من الجو الحالي.",
+    bands: [
+      { from: null, to: 15, level: "danger" },
+      { from: 15, to: 25, level: "warning" },
+      { from: 70, to: 85, level: "warning" },
+      { from: 85, to: null, level: "danger" },
+    ],
+    domain: [0, 100],
+  },
+  {
+    key: "gas",
+    label: "Gas",
+    labelAr: "الغاز",
+    unit: "ppm",
+    source: "MQ-135 · GPIO 34",
+    order: 1,
+    scored: true,
+    chartable: true,
+    weight: { warning: 20, danger: 30 },
+    read: (d) => num(d.gas),
+    format: int,
+    band: (v) => (v > 300 ? "danger" : v > 200 ? "warning" : "ok"),
+    message: (v) => `Gas level ${int(v)} ppm`,
+    messageAr: (v) => `مستوى الغاز ${int(v)} ppm`,
+    recommendationAr: () => "إخلاء المنطقة وتشغيل التهوية فوراً.",
+    bands: [
+      { from: 200, to: 300, level: "warning" },
+      { from: 300, to: null, level: "danger" },
+    ],
+    domain: [0, 400],
+  },
+  {
+    key: "heart",
+    label: "Heart rate",
+    labelAr: "نبض القلب",
+    unit: "bpm",
+    source: "MAX30102 · I2C 21/22",
+    order: 2,
+    scored: true,
+    chartable: true,
+    weight: { warning: 8, danger: 20 },
+    read: (d) => {
+      const v = num(d.heart_rate);
+      return v !== null && v > 0 ? v : null;
+    },
+    format: int,
+    band: (v) => (v < 40 || v > 140 ? "danger" : v < 50 || v > 120 ? "warning" : "ok"),
+    message: (v) => `Heart rate ${int(v)} bpm`,
+    messageAr: (v) => `نبض القلب ${int(v)} bpm`,
+    recommendationAr: () => "إيقاف المجهود وأخذ راحة ومراقبة النبض، وطلب مساعدة طبية لو استمر.",
+    bands: [
+      { from: null, to: 40, level: "danger" },
+      { from: 40, to: 50, level: "warning" },
+      { from: 120, to: 140, level: "warning" },
+      { from: 140, to: null, level: "danger" },
+    ],
+    domain: [40, 160],
+  },
+  {
+    key: "spo2",
+    label: "Blood oxygen",
+    labelAr: "أكسجين الدم",
+    unit: "%",
+    source: "MAX30102 · I2C 21/22",
+    order: 5,
+    scored: true,
+    chartable: true,
+    weight: { warning: 10, danger: 25 },
+    read: (d) => {
+      const v = num(d.spo2);
+      return v !== null && v > 0 ? v : null;
+    },
+    format: int,
+    band: (v) => (v <= 90 ? "danger" : v <= 94 ? "warning" : "ok"),
+    message: (v) => `Low blood oxygen ${int(v)}%`,
+    messageAr: (v) => `أكسجين الدم ${int(v)}%`,
+    recommendationAr: () => "الجلوس في مكان جيد التهوية واستدعاء المساعدة الطبية.",
+    bands: [
+      { from: null, to: 90, level: "danger" },
+      { from: 90, to: 94, level: "warning" },
+    ],
+    domain: [85, 100],
+  },
+  {
+    key: "acc",
+    label: "Acceleration",
+    labelAr: "العجلة",
+    unit: "g",
+    source: "MPU6050 · I2C 21/22",
+    order: 6,
+    scored: false,
+    chartable: true,
+    weight: { warning: 0, danger: 0 },
+    read: (d) => num(d.acc_mag),
+    format: (v) => (Math.round(v * 100) / 100).toFixed(2),
+    band: () => "ok",
+    message: (v) => `Acceleration ${(Math.round(v * 100) / 100).toFixed(2)} g`,
+    messageAr: (v) => `العجلة ${(Math.round(v * 100) / 100).toFixed(2)} g`,
+    recommendationAr: () => "",
+    bands: [],
+    domain: [0, 4],
+  },
+  {
+    key: "gyro",
+    label: "Gyroscope",
+    labelAr: "الجيروسكوب",
+    unit: "°/s",
+    source: "MPU6050 · I2C 21/22",
+    order: 7,
+    scored: false,
+    chartable: true,
+    weight: { warning: 0, danger: 0 },
+    read: (d) => num(d.gyro_mag),
+    format: one,
+    band: () => "ok",
+    message: (v) => `Rotation ${one(v)} deg/s`,
+    messageAr: (v) => `الدوران ${one(v)} deg/s`,
+    recommendationAr: () => "",
+    bands: [],
+    domain: [0, 120],
+  },
+  {
+    key: "fall",
+    label: "Fall",
+    labelAr: "السقوط",
+    unit: "",
+    source: "MPU6050 · impact + orientation",
+    order: 0,
+    scored: true,
+    chartable: false,
+    weight: { warning: 0, danger: 40 },
+    read: (d) => (typeof d.fall === "boolean" ? (d.fall ? 1 : 0) : null),
+    format: (v) => (v ? "DETECTED" : "SECURE"),
+    band: (v) => (v ? "danger" : "ok"),
+    message: () => "Worker fall detected",
+    messageAr: () => "تم رصد سقوط للعامل",
+    recommendationAr: () => "التأكد من حالة العامل فوراً وإرسال موقع الحادث.",
+    bands: [],
+    domain: [0, 1],
   },
 ];
 
-export type ChannelResult = {
-  channel: Channel;
+export const SIGNAL_BY_KEY: Record<SignalKey, Signal> = SIGNALS.reduce(
+  (acc, s) => {
+    acc[s.key] = s;
+    return acc;
+  },
+  {} as Record<SignalKey, Signal>
+);
+
+// Human-readable limits, shown under the sliders on the bench simulator and in the
+// hardware table. The numbers themselves live in the band() functions above, so there
+// is one place that decides.
+export const THRESHOLDS: Record<SignalKey, { warning: string; danger: string; basis: string }> = {
+  temperature: { warning: "> 35 C", danger: "> 40 C", basis: "heat-stress guidance for working environments" },
+  humidity: { warning: "< 25 % or > 70 %", danger: "< 15 % or > 85 %", basis: "comfort/safety band for a worn helmet" },
+  gas: { warning: "> 200 ppm", danger: "> 300 ppm", basis: "MQ-135 combustible-gas scale used by this prototype" },
+  heart: { warning: "< 50 or > 120 bpm", danger: "< 40 or > 140 bpm", basis: "resting 60-100, sustained work 100-120" },
+  spo2: { warning: "91-94 %", danger: "<= 90 %", basis: "pulse-oximeter clinical bands" },
+  acc: { warning: "-", danger: "-", basis: "motion magnitude, the model input; the fall flag carries the rule" },
+  gyro: { warning: "-", danger: "-", basis: "rotation magnitude, the model input" },
+  fall: { warning: "-", danger: "accelerometer reports a fall", basis: "MPU6050 impact + orientation change" },
+};
+
+// Which signals are monitored while the helmet is off the head. Everything except
+// the fall flag is measuring a helmet on a bench in that state, so it is paused
+// rather than scored.
+const PAUSED_WHEN_OFF: SignalKey[] = ["temperature", "humidity", "gas", "heart", "spo2"];
+
+export type PresentMap = Partial<Record<SignalKey, boolean>>;
+
+export type SignalResult = {
+  channel: Signal;
+  value: number | null;
+  display: string;
   band: Band;
-  // band the raw reading would have had, even while paused
   rawBand: Band;
-  // true when the channel is not monitored (helmet not worn)
   paused: boolean;
-  // false when the device did not publish this channel at all this cycle.
-  // A missing channel has no reading: it is not a zero, so it is never scored.
   present: boolean;
-  value: string | number;
   message: string;
   messageAr: string;
 };
 
-// Which of the ten channels the device actually published in this snapshot.
-// Omitted keys count as present, so the demo scenarios and the 3D page keep
-// evaluating a complete payload.
-export type PresentMap = Partial<Record<ChannelKey, boolean>>;
-
-// While the helmet is off, the sensors on it are measuring a helmet lying on a bench,
-// not a worker, so every channel except "worn" is paused: no alert, no score.
-export const PAUSED_KEYS: ChannelKey[] = [
-  "fall", "gas", "spo2", "heart", "temperature", "distance", "noise", "light", "humidity",
-];
-
 export type Evaluation = {
-  results: ChannelResult[];
-  active: ChannelResult[];
-  dangers: ChannelResult[];
-  warnings: ChannelResult[];
-  pausedResults: ChannelResult[];
-  missingResults: ChannelResult[];
-  // how many of the ten channels this snapshot actually carries
+  results: SignalResult[];
+  active: SignalResult[];
+  dangers: SignalResult[];
+  warnings: SignalResult[];
+  pausedResults: SignalResult[];
+  missingResults: SignalResult[];
   reporting: number;
+  total: number;
   isPartial: boolean;
-  worst: ChannelResult | null;
+  worst: SignalResult | null;
   level: Band;
   score: number;
   isPaused: boolean;
@@ -272,29 +335,31 @@ export type Evaluation = {
 export function evaluate(d: HelmetData, present?: PresentMap): Evaluation {
   const isPaused = d.worn === false;
 
-  const results: ChannelResult[] = CHANNELS.map((channel) => {
-    const rawBand = channel.band(d);
-    const paused = isPaused && PAUSED_KEYS.includes(channel.key);
+  const results: SignalResult[] = SIGNALS.map((channel) => {
+    const v = channel.read(d);
+    const present0 = v !== null && (present ? present[channel.key] !== false : true);
+    const rawBand: Band = present0 && v !== null ? channel.band(v) : "ok";
+    const paused = isPaused && PAUSED_WHEN_OFF.includes(channel.key);
     return {
       channel,
+      value: v,
+      display: v === null ? "NO READING" : channel.format(v),
       band: paused ? "ok" : rawBand,
       rawBand,
       paused,
-      present: present ? present[channel.key] !== false : true,
-      value: channel.value(d),
-      message: channel.message(d),
-      messageAr: channel.messageAr(d),
+      present: present0,
+      message: v === null ? `${channel.label} has no reading` : channel.message(v),
+      messageAr: v === null ? `${channel.labelAr}: لا قراءة` : channel.messageAr(v),
     };
   });
 
   const pausedResults = results.filter((r) => r.paused);
   const missingResults = results.filter((r) => !r.present);
-  // A channel with no reading is not evidence either way: it never enters the
+  // A signal with no reading is not evidence either way: it never enters the
   // out-of-limits count, the worst-channel field or the score.
-  const active = results.filter((r) => r.present && r.band !== "ok");
+  const active = results.filter((r) => r.present && r.channel.scored && r.band !== "ok");
   const dangers = active.filter((r) => r.band === "danger");
   const warnings = active.filter((r) => r.band === "warning");
-  // CHANNELS is already in precedence order, so the first danger wins, then the first warning.
   const worst = dangers[0] ?? warnings[0] ?? null;
   const level: Band = dangers.length ? "danger" : warnings.length ? "warning" : "ok";
 
@@ -302,10 +367,10 @@ export function evaluate(d: HelmetData, present?: PresentMap): Evaluation {
   for (const r of active) {
     score -= r.band === "danger" ? r.channel.weight.danger : r.channel.weight.warning;
   }
-
-  // A danger reading must never present as a high score.
   if (dangers.length) score = Math.min(score, 60);
   else if (warnings.length) score = Math.min(score, 85);
+
+  const total = SIGNALS.length;
 
   return {
     results,
@@ -314,7 +379,8 @@ export function evaluate(d: HelmetData, present?: PresentMap): Evaluation {
     warnings,
     pausedResults,
     missingResults,
-    reporting: results.length - missingResults.length,
+    reporting: results.filter((r) => r.present).length,
+    total,
     isPartial: missingResults.length > 0,
     worst,
     level,
@@ -323,16 +389,12 @@ export function evaluate(d: HelmetData, present?: PresentMap): Evaluation {
   };
 }
 
-// Composed reason lines, used by the alert banner and the WhatsApp SOS body.
 export function reasonText(ev: Evaluation): string {
   if (ev.isPaused) return "Helmet is not being worn - readings paused";
   if (ev.dangers.length === 0 && ev.warnings.length === 0) return "All parameters within limits";
   return [...ev.dangers, ...ev.warnings].map((r) => r.message).join("; ");
 }
 
-// One count for every surface. "Outside limits" always means danger + warning
-// channels, and the split is always shown next to it so a reader can reconcile
-// the number with the list of reasons the device prints.
 export type LimitCounts = { danger: number; warning: number; total: number };
 
 export function countLimits(ev: Evaluation): LimitCounts {
@@ -347,3 +409,13 @@ export function limitLabel(ev: Evaluation): string {
   if (c.warning) parts.push(`${c.warning} warning`);
   return `${c.total} outside limits (${parts.join(" · ")})`;
 }
+
+// What this board actually has, for the hardware note under the signal grid.
+export const HARDWARE_NOTES = [
+  "DHT22 on GPIO 4: temperature and humidity.",
+  "MQ-135 on GPIO 34: gas.",
+  "MPU6050 on I2C 21/22: acceleration, gyro and the derived fall flag.",
+  "MAX30102 on the same I2C: heart rate and SpO2, only while a finger is on it.",
+  "No switch is fitted for helmet-worn, so the firmware publishes worn = true by default and this dashboard does not score it.",
+  "Distance, light and noise are not on this board, so they are not channels here.",
+];

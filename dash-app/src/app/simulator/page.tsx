@@ -21,17 +21,9 @@ const SNAPSHOT_KEY = "helmet-sim-snapshot-v1";
 const LOOP_MS = 3000;
 // Every write carries all 12 fields the firmware sends, so the dashboard never
 // sees a partial payload.
-const FIELD_COUNT = 12;
+const FIELD_COUNT = 9;
 
-type SliderKey =
-  | "temperature"
-  | "humidity"
-  | "gas"
-  | "heart_rate"
-  | "spo2"
-  | "light"
-  | "noise"
-  | "distance";
+type SliderKey = "temperature" | "humidity" | "gas" | "heart_rate" | "spo2";
 
 const SLIDERS: {
   key: SliderKey;
@@ -49,9 +41,6 @@ const SLIDERS: {
   { key: "gas", channel: "gas", label: "Gas", unit: "ppm", min: 0, max: 1000, step: 1, start: 120, source: "GPIO 34 · ADC 0-4095 → 0-1000" },
   { key: "heart_rate", channel: "heart", label: "Heart rate", unit: "bpm", min: 40, max: 150, step: 1, start: 78, source: "GPIO 35 · ADC → 40-150" },
   { key: "spo2", channel: "spo2", label: "Blood oxygen", unit: "%", min: 90, max: 100, step: 1, start: 98, source: "GPIO 26 · ADC → 90-100" },
-  { key: "light", channel: "light", label: "Light", unit: "lux", min: 0, max: 1000, step: 1, start: 420, source: "GPIO 32 · ADC → 0-1000" },
-  { key: "noise", channel: "noise", label: "Noise", unit: "dB", min: 30, max: 120, step: 1, start: 62, source: "GPIO 33 · ADC → 30-120" },
-  { key: "distance", channel: "distance", label: "Distance", unit: "cm", min: 2, max: 400, step: 1, start: 240, source: "HC-SR04 · TRIG 5 / ECHO 18" },
 ];
 
 const DEFAULTS = SLIDERS.reduce((acc, s) => {
@@ -75,9 +64,6 @@ function buildReasons(d: HelmetData): string {
   add("SpO2", d.spo2, d.spo2 > 0 && d.spo2 <= 90, d.spo2 > 0 && d.spo2 <= 94);
   add("HR", d.heart_rate, d.heart_rate > 0 && (d.heart_rate < 40 || d.heart_rate > 140), d.heart_rate > 0 && (d.heart_rate < 50 || d.heart_rate > 120));
   add("Temp", d.temperature.toFixed(1), d.temperature > 40, d.temperature > 35);
-  add("Dist", Math.round(d.distance), d.distance > 0 && d.distance < 100, d.distance > 0 && d.distance < 150);
-  add("Noise", d.noise, d.noise > 95, d.noise > 85);
-  add("Light", d.light, d.light > 0 && d.light < 20, d.light > 0 && d.light < 50);
   add("Hum", d.humidity.toFixed(1), d.humidity > 0 && (d.humidity < 15 || d.humidity > 85), d.humidity > 0 && (d.humidity < 25 || d.humidity > 70));
   return parts.length ? parts.join("") : "All parameters within limits";
 }
@@ -110,9 +96,6 @@ export default function Simulator() {
       gas: vals.gas,
       heart_rate: vals.heart_rate,
       spo2: vals.spo2,
-      light: vals.light,
-      noise: vals.noise,
-      distance: vals.distance,
       fall,
       worn,
     }),
@@ -132,13 +115,11 @@ export default function Simulator() {
       gas: Math.round(vals.gas),
       heart_rate: Math.round(vals.heart_rate),
       spo2: Math.round(vals.spo2),
-      light: Math.round(vals.light),
-      noise: Math.round(vals.noise),
-      distance: round1(vals.distance),
       fall,
       worn,
       danger,
       reasons,
+      sim: true,
     }),
     [vals, fall, worn, danger, reasons]
   );
@@ -266,8 +247,8 @@ export default function Simulator() {
       <div className="relative mx-auto mb-4 max-w-6xl rounded-xl border border-amber-900/70 bg-amber-950/30 px-4 py-3">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-300">Simulated readings</p>
         <p className="mt-1 text-sm text-amber-100/80">
-          These ten controls replace the helmet for a demonstration. They are not sensor measurements, and this page is not
-          firmware. Every value is written as a full 12-field payload to the same Firebase path the live dashboard reads, so
+          These five controls replace the helmet for a demonstration. They are not sensor measurements, and this page is not
+          firmware. Every value is written as a full 9-field payload, flagged sim: true so the history recorder refuses it, to the same Firebase path the live dashboard reads, so
           while it streams the dashboard shows these numbers, not the board. The ESP32 publishes to the same path every 3 s,
           so if the helmet is powered the last writer wins.
         </p>
@@ -277,7 +258,7 @@ export default function Simulator() {
         <section className="grid gap-3">
           <div className={card}>
             <div className="mb-3 flex items-center justify-between">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Channel inputs · 8 analog + 2 states</p>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">Channel inputs · 5 analog + 2 states</p>
               <button
                 onClick={() => {
                   setVals(DEFAULTS);
@@ -392,7 +373,7 @@ export default function Simulator() {
               {status.text} · {writes} write{writes === 1 ? "" : "s"} this session
             </p>
             <p className="mt-1 text-[11px] text-slate-500">
-              Every write is a single full payload of all {FIELD_COUNT} fields (10 channels, the danger flag and the reason line),
+              Every write is a single full payload of all {FIELD_COUNT} fields (5 channels, the two flags, the danger flag, the reason line and the sim flag),
               never a partial update, so the dashboard can never render a half-filled cycle. The previous payload is saved before
               the first write so it can be put back.
             </p>

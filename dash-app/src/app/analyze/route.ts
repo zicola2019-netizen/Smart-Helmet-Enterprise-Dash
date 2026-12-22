@@ -25,7 +25,7 @@ export async function POST(req: Request) {
         band: r.band,
         message: r.message,
         messageAr: r.messageAr,
-        recommendationAr: r.band === 'ok' ? null : r.channel.recommendationAr(data),
+        recommendationAr: r.band === 'ok' ? null : r.channel.recommendationAr(r.value ?? 0),
       })),
       thresholds: THRESHOLDS,
     });

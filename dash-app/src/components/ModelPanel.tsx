@@ -161,6 +161,18 @@ export default function ModelPanel({
         </div>
       </div>
 
+      <div className="mb-3 rounded-lg border border-amber-900/60 bg-amber-950/30 px-3 py-2">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+          Not scored on this board yet
+        </p>
+        <p className="mt-1 text-[11px] leading-snug text-amber-100/80">
+          This model was trained on eleven channels, including distance, light and noise, which this
+          board does not have. The board provides eight. Until it is retrained on the eight-channel
+          data there is no verdict here, and none is invented - the panel stays visible because the
+          work is real even though its inputs are not on this hardware.
+        </p>
+      </div>
+
       <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
         <div>
           <p className={`${label} mb-2`}>Inputs · {CHANNELS.length} channels, firmware keys, trained order</p>
@@ -214,10 +226,10 @@ export default function ModelPanel({
           <p className={`${label} mb-2`}>Model output · class probabilities</p>
           {state.kind === "waiting" && (
             <div className="rounded-lg border border-amber-900/60 bg-amber-950/30 p-3 text-[12px] leading-snug text-amber-200/90">
-              <p className="mb-1 font-semibold uppercase tracking-wider text-amber-300">Not enough data</p>
-              No reading from {state.missing.length} of {CHANNELS.length} inputs ({state.missing.join(", ")}). The model
-              scores only when all {CHANNELS.length} channels are in the payload, so there is no verdict here and no value
-              is invented.
+              <p className="mb-1 font-semibold uppercase tracking-wider text-amber-300">No verdict</p>
+              {state.missing.length} of {CHANNELS.length} trained inputs have no reading on this board
+              ({state.missing.join(", ")}). The model scores only when every channel it was trained on is
+              present, so there is no verdict here and no value is invented.
             </div>
           )}
           {state.kind === "loading" && (

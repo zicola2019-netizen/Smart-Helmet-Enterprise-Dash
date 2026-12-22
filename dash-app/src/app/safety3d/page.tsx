@@ -8,16 +8,16 @@ import { evaluate, reasonText, type Band, type ChannelKey } from "@/lib/rules";
 import { HardHat, Droplet, Heart, Wind, Thermometer, AlertTriangle, CheckCircle } from "@/components/icons";
 
 // rule channel -> sensor key inside the 3D viewer
+// The eight signals this board actually has. Nothing is mapped to the viewer's
+// distance, light, noise or worn tags, because the board has none of those.
 const SENSOR: Record<ChannelKey, SensorKey> = {
   fall: "imu",
-  worn: "worn",
+  acc: "imu",
+  gyro: "imu",
   gas: "gas",
   spo2: "oxygen",
   heart: "heart",
   temperature: "dht",
-  distance: "distance",
-  noise: "noise",
-  light: "light",
   humidity: "dht",
 };
 
@@ -44,10 +44,6 @@ export default function Page() {
     () => ({
       gas: { value: data.gas ?? 0, unit: "PPM" },
       oxygen: { value: data.spo2 ?? 0, unit: "%" },
-      noise: { value: data.noise ?? 0, unit: "dB" },
-      light: { value: data.light ?? 0, unit: "Lux" },
-      distance: { value: data.distance ?? 0, unit: "cm" },
-      worn: { value: data.worn ? "YES" : "NO" },
       heart: { value: data.heart_rate ?? 0, unit: "BPM" },
       dht: { value: `${data.temperature ?? 0}C / ${data.humidity ?? 0}%` },
       imu: { value: data.fall ? "FALL" : "OK" },
