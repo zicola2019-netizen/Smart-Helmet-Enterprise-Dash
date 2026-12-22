@@ -423,6 +423,7 @@ export default function Home() {
           heart={byKey.heart?.present ? Number(data.heart_rate) || 0 : null}
           gas={byKey.gas?.present ? Number(data.gas) || 0 : null}
           temp={byKey.temperature?.present ? Number(data.temperature) || 0 : null}
+          isDemo={isDemo}
         />
       </div>
 

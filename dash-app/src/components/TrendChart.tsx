@@ -18,6 +18,9 @@ type Sample = {
 };
 
 const STORE_KEY = "helmet-trend-v1";
+// Demo scenarios are simulated readings. They get their own store so a simulated
+// point can never be restored into the live trend as if the helmet had sent it.
+const DEMO_STORE_KEY = "helmet-trend-demo-v1";
 const MAX_SAMPLES = 120;
 const SAMPLE_MS = 5000;
 const KEEP_MS = 15 * 60 * 1000;
@@ -33,9 +36,9 @@ type MetricKey = (typeof METRICS)[number]["key"];
 
 const isNum = (v: unknown): v is number => typeof v === "number" && isFinite(v);
 
-function loadSamples(): Sample[] {
+function loadSamples(storeKey: string): Sample[] {
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    const raw = localStorage.getItem(storeKey);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -60,12 +63,15 @@ export default function TrendChart({
   heart,
   gas,
   temp,
+  isDemo,
 }: {
   spo2: number | null;
   heart: number | null;
   gas: number | null;
   temp: number | null;
+  isDemo: boolean;
 }) {
+  const storeKey = isDemo ? DEMO_STORE_KEY : STORE_KEY;
   const [samples, setSamples] = useState<Sample[]>([]);
   const [metric, setMetric] = useState<MetricKey>("spo2");
   const latest = useRef<{ spo2: number | null; heart: number | null; gas: number | null; temp: number | null }>({
@@ -78,17 +84,17 @@ export default function TrendChart({
 
   // restore whatever this browser recorded recently; older sessions are dropped
   useEffect(() => {
-    setSamples(loadSamples());
-  }, []);
+    setSamples(loadSamples(storeKey));
+  }, [storeKey]);
 
   // record a new sample on a fixed cadence
   useEffect(() => {
     const push = () => {
       const v = latest.current;
       if (v.spo2 === null && v.heart === null && v.gas === null && v.temp === null) return; // no live data yet
-      const next = [...loadSamples(), { t: Date.now(), ...v }].slice(-MAX_SAMPLES);
+      const next = [...loadSamples(storeKey), { t: Date.now(), ...v }].slice(-MAX_SAMPLES);
       try {
-        localStorage.setItem(STORE_KEY, JSON.stringify(next));
+        localStorage.setItem(storeKey, JSON.stringify(next));
       } catch {
         /* storage full or blocked: chart still works for this session */
       }
@@ -97,7 +103,7 @@ export default function TrendChart({
     push();
     const id = setInterval(push, SAMPLE_MS);
     return () => clearInterval(id);
-  }, []);
+  }, [storeKey]);
 
   const active = METRICS.find((m) => m.key === metric)!;
 
