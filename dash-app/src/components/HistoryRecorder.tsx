@@ -9,7 +9,7 @@
 //     line of identical rows behind it
 //   - at most one row per minute key, so several open tabs cannot duplicate a minute
 import { useEffect, useRef, useState } from "react";
-import { archiveSample, latestArchived, minuteKey, toSample, UNASSIGNED } from "@/lib/history";
+import { archiveSample, latestArchived, minuteKey, pruneRaw, toSample, UNASSIGNED } from "@/lib/history";
 import type { HelmetData } from "@/lib/rules";
 import type { ActiveSession } from "@/lib/useWorkers";
 
@@ -50,6 +50,20 @@ export default function HistoryRecorder({
     return () => {
       alive = false;
     };
+  }, [workerKey]);
+
+  // Raw minute rows are kept for RAW_KEEP_DAYS; once a day this browser drops the
+  // older day buckets for the person on screen. The rollups stay, so the month view
+  // is unaffected.
+  useEffect(() => {
+    const stamp = `helmet-pruned-${new Date().toDateString()}`;
+    try {
+      if (localStorage.getItem(stamp)) return;
+      localStorage.setItem(stamp, "1");
+    } catch {
+      return;
+    }
+    void pruneRaw([workerKey]);
   }, [workerKey]);
 
   useEffect(() => {
