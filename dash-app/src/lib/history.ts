@@ -87,11 +87,11 @@ function addToRollup(cur: unknown, s: Sample): Rollup {
   if (s.src === "import") node.imp = (node.imp ?? 0) + 1;
   if (s.fall) node.fl = (node.fl ?? 0) + 1;
   const ch: Record<string, Stat> = { ...(node.ch ?? {}) };
-  for (const [field, key] of Object.entries(SIGNAL_OF)) {
+  for (const field of Object.keys(SIGNAL_OF)) {
     const v = (s as unknown as Record<string, unknown>)[field];
     if (typeof v !== "number") continue;
-    const st = ch[key];
-    ch[key] = st
+    const st = ch[field];
+    ch[field] = st
       ? { mn: Math.min(st.mn, v), mx: Math.max(st.mx, v), sm: st.sm + v }
       : { mn: v, mx: v, sm: v };
   }
@@ -186,8 +186,9 @@ function pointFromRollup(r: Rollup, fallback: number): HistPoint {
   const mn: Partial<Record<SignalKey, number>> = {};
   const mx: Partial<Record<SignalKey, number>> = {};
   const n = r.n || 1;
-  for (const [key, st] of Object.entries(r.ch ?? {})) {
-    const k = key as SignalKey;
+  for (const [field, st] of Object.entries(r.ch ?? {})) {
+    const k = SIGNAL_OF[field];
+    if (!k) continue;
     avg[k] = st.sm / n;
     mn[k] = st.mn;
     mx[k] = st.mx;
