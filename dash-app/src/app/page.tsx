@@ -92,7 +92,7 @@ function useNow(intervalMs = 15000) {
 }
 
 export default function Home() {
-  const { data, isDemo, scenario, setScenario, updated, present } = useHelmetData();
+  const { data, isDemo, scenario, setScenario, updated, received, present } = useHelmetData();
   const { workers, session, startSession, endSession, renameWorker } = useWorkers();
   const [selected, setSelected] = useState<string>("w1");
   const [showReport, setShowReport] = useState(false);
@@ -179,7 +179,9 @@ export default function Home() {
               {isDemo
                 ? "DEMO · no device data"
                 : !updated
-                ? "Connecting…"
+                ? received
+                  ? "Board silent · no new reading since this page opened"
+                  : "Connecting…"
                 : stale
                 ? `Board silent · last change ${ageLabel}`
                 : `${ev.level === "ok" ? "Live" : "Alert"} · ${data.device_id ?? "device"}`}
@@ -280,7 +282,9 @@ export default function Home() {
               {isDemo
                 ? `Simulated scenario · ${scenario} · not device data`
                 : !updated
-                ? "Waiting for the first reading from Firebase…"
+                ? received
+                  ? "Connected to Firebase. The board has not sent a new reading since this page opened, so this is the last snapshot it stored."
+                  : "Waiting for the first reading from Firebase…"
                 : stale
                 ? `The board has not sent a new reading for ${ageLabel}. What you see is its last snapshot.`
                 : `Live from ${data.device_id ?? "the board"} · last change ${ageLabel}`}

@@ -32,7 +32,12 @@ export function useHelmetData() {
       if (!val) return;
       const text = JSON.stringify(val);
       setReceived(new Date());
-      if (text !== lastPayload.current) {
+      if (lastPayload.current === "") {
+        // The first snapshot is the stored value, not a new reading: Firebase hands
+        // every new subscriber the last thing written, however old it is. It becomes
+        // the baseline, and only a payload that differs from it counts as a change.
+        lastPayload.current = text;
+      } else if (text !== lastPayload.current) {
         lastPayload.current = text;
         setChanged(new Date());
       }
